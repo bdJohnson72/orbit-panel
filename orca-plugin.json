@@ -2,12 +2,33 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
   "homepage": "https://github.com/bdJohnson72/orbit-panel",
   "description": "A calm night-sky view of your Orca agents: a planet per project, a dot per agent, an optional sun in the middle. Anything waiting on you pulses amber.",
+  "cover": {
+    "path": "assets/cover.jpg",
+    "alt": "Orbit's night sky: eight project planets around a web-app sun, agents orbiting as small lights, two pulsing amber under an aurora"
+  },
+  "screenshots": [
+    {
+      "path": "assets/overview.jpg",
+      "alt": "Overview: 15 agents across 8 projects, a working bot on the outer ring, and the header counting 2 that need you",
+      "caption": "Your whole fleet, calm, on one sky"
+    },
+    {
+      "path": "assets/needs-you.jpg",
+      "alt": "Tilted view with a pinned card: Migrate tax tables, blocked, needs you for 3 minutes, in billing-api on main",
+      "caption": "Amber means it needs you; the card says what and for how long"
+    },
+    {
+      "path": "assets/planet-zoom.jpg",
+      "alt": "Zoomed into the mobile-app planet: two working agents and one waiting under an amber aurora, with a back to all button",
+      "caption": "Click a planet to zoom into its system"
+    }
+  ],
   "engines": { "orca": ">=1.4.259" },
   "execution": "trusted-worker",
   "pluginApi": 1,

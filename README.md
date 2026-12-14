@@ -1,5 +1,7 @@
 # Orbit
 
+![Orbit: a night sky of project planets with agents orbiting them](assets/cover.jpg)
+
 A calm night-sky view of your Orca agents, in Orca's right sidebar. Every project is a planet, every agent is a small light, and anything waiting on you pulses amber. It is drawn on one canvas (painterly planets lit from the middle, three drifting star layers, a smudged nebula, an aurora curtain under an agent that needs you, thin links between the agents of one project, a shooting star when an agent finishes), with optional extra scenery (a galaxy, nebula clouds, an asteroid belt, planet rings, a sun corona) and an optional view angle that tips the solar system toward you.
 
 Out of the box nothing sits in the middle and nothing is read from your disk: it uses only Orca's plugin API (projects, workspaces, agent status). Everything specific to how you work is a setting.
