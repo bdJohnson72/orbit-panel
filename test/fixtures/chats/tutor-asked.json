@@ -1,0 +1,44 @@
+{
+ "id": "fixture",
+ "ok": true,
+ "result": {
+  "orcaSessionId": "fixture",
+  "kind": "chat",
+  "agent": "claude",
+  "source": "chat",
+  "entries": [
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Read",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Read",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "All four chapters of the practice workbook are finished and saved in your notes folder. The contents page is open in your browser.\n\n- **Chapter 1, Sorting:** why some sorts are stable, with a worked example on a list of 12 names.\n- **Chapter 2, Searching:** binary search and the off-by-one bugs it invites, worked on a list of 1,000 numbers.\n- **Chapter 3, Graphs:** breadth-first and depth-first search on a small city map.\n- **Chapter 4, Hashing:** buckets, collisions and why a full table slows down.\n\nEvery chapter teaches with a worked example before it tests you and ends with three practice questions. I checked the numbers in each worked example by hand.\n\nI still need one answer: have you worked through the searching chapter yet? There is no record of it.\n\n- 🟢 Workbook › chapters 1–4 written and checked\n- 🔴 Workbook › did you finish chapter 2, searching? [yes, done | not yet]\n- 🟡 Workbook › your practice answers → progress note"
+   }
+  ],
+  "limited": true,
+  "state": "done"
+ }
+}

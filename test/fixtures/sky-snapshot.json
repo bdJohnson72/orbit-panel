@@ -1,0 +1,321 @@
+{
+ "at": 1000000,
+ "sun": {
+  "mode": "project",
+  "label": "Hub",
+  "project": "Hub"
+ },
+ "sunAgent": null,
+ "answerTo": null,
+ "inner": [
+  {
+   "id": "hub-main",
+   "name": "hub-main",
+   "branch": "feature/hub-main",
+   "agents": [
+    {
+     "key": "s1",
+     "workspaceId": "w",
+     "terminalId": "term-s1",
+     "sessionId": "s1",
+     "agent": "claude",
+     "state": "working",
+     "since": 500000,
+     "title": null,
+     "phase": null,
+     "task": "Task s1",
+     "outcome": null
+    },
+    {
+     "key": "s2",
+     "workspaceId": "w",
+     "terminalId": "term-s2",
+     "sessionId": "s2",
+     "agent": "claude",
+     "state": "waiting",
+     "since": 500000,
+     "title": null,
+     "phase": null,
+     "task": "Task s2",
+     "outcome": null
+    },
+    {
+     "key": "s3",
+     "workspaceId": "w",
+     "terminalId": "term-s3",
+     "sessionId": "s3",
+     "agent": "claude",
+     "state": "working",
+     "since": 500000,
+     "title": null,
+     "phase": null,
+     "task": "Task s3",
+     "outcome": null
+    }
+   ]
+  }
+ ],
+ "planets": [
+  {
+   "id": "p-alpha",
+   "name": "Alpha",
+   "moons": [
+    {
+     "id": "a1",
+     "name": "a1",
+     "branch": "feature/a1",
+     "agents": [
+      {
+       "key": "a1",
+       "workspaceId": "w",
+       "terminalId": "term-a1",
+       "sessionId": "a1",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task a1",
+       "outcome": null
+      },
+      {
+       "key": "a2",
+       "workspaceId": "w",
+       "terminalId": "term-a2",
+       "sessionId": "a2",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task a2",
+       "outcome": null
+      }
+     ]
+    }
+   ],
+   "live": true
+  },
+  {
+   "id": "p-beta",
+   "name": "Beta",
+   "moons": [
+    {
+     "id": "b1",
+     "name": "b1",
+     "branch": "feature/b1",
+     "agents": [
+      {
+       "key": "b1",
+       "workspaceId": "w",
+       "terminalId": "term-b1",
+       "sessionId": "b1",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task b1",
+       "outcome": null
+      },
+      {
+       "key": "b2",
+       "workspaceId": "w",
+       "terminalId": "term-b2",
+       "sessionId": "b2",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task b2",
+       "outcome": null
+      }
+     ]
+    },
+    {
+     "id": "b2",
+     "name": "b2",
+     "branch": "feature/b2",
+     "agents": [
+      {
+       "key": "b3",
+       "workspaceId": "w",
+       "terminalId": "term-b3",
+       "sessionId": "b3",
+       "agent": "claude",
+       "state": "blocked",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task b3",
+       "outcome": null
+      }
+     ]
+    }
+   ],
+   "live": true
+  },
+  {
+   "id": "p-gamma",
+   "name": "Gamma",
+   "moons": [],
+   "live": false
+  },
+  {
+   "id": "p-delta",
+   "name": "Delta",
+   "moons": [
+    {
+     "id": "d1",
+     "name": "d1",
+     "branch": "feature/d1",
+     "agents": [
+      {
+       "key": "d1",
+       "workspaceId": "w",
+       "terminalId": "term-d1",
+       "sessionId": "d1",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task d1",
+       "outcome": null
+      }
+     ]
+    }
+   ],
+   "live": true
+  },
+  {
+   "id": "p-epsilon",
+   "name": "Epsilon",
+   "moons": [],
+   "live": false
+  },
+  {
+   "id": "p-zeta",
+   "name": "Zeta",
+   "moons": [],
+   "live": false
+  },
+  {
+   "id": "p-eta",
+   "name": "Eta",
+   "moons": [],
+   "live": false
+  },
+  {
+   "id": "p-theta",
+   "name": "Theta",
+   "moons": [
+    {
+     "id": "t1",
+     "name": "t1",
+     "branch": "feature/t1",
+     "agents": [
+      {
+       "key": "t1",
+       "workspaceId": "w",
+       "terminalId": "term-t1",
+       "sessionId": "t1",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task t1",
+       "outcome": null
+      },
+      {
+       "key": "t2",
+       "workspaceId": "w",
+       "terminalId": "term-t2",
+       "sessionId": "t2",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task t2",
+       "outcome": null
+      },
+      {
+       "key": "t3",
+       "workspaceId": "w",
+       "terminalId": "term-t3",
+       "sessionId": "t3",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task t3",
+       "outcome": null
+      },
+      {
+       "key": "t4",
+       "workspaceId": "w",
+       "terminalId": "term-t4",
+       "sessionId": "t4",
+       "agent": "claude",
+       "state": "working",
+       "since": 500000,
+       "title": null,
+       "phase": null,
+       "task": "Task t4",
+       "outcome": null
+      }
+     ]
+    }
+   ],
+   "live": true
+  }
+ ],
+ "bots": [
+  {
+   "id": "bot-station",
+   "name": "Station bot",
+   "kind": "station",
+   "agent": "claude",
+   "purpose": "stub",
+   "chats": 6,
+   "lastActivityAt": 900000,
+   "state": "idle",
+   "chat": "c1"
+  },
+  {
+   "id": "bot-sat",
+   "name": "Satellite bot",
+   "kind": "satellite",
+   "agent": "claude",
+   "purpose": "stub",
+   "chats": 1,
+   "lastActivityAt": 900000,
+   "state": "idle",
+   "chat": "c2"
+  }
+ ],
+ "needs": 2,
+ "notes": [],
+ "projects": [],
+ "settings": {
+  "center": "project:hub",
+  "centerLabel": "",
+  "tray": false,
+  "answerTitle": "",
+  "queuePath": "",
+  "centerHidden": false,
+  "bots": true,
+  "botsNote": ""
+ },
+ "decisions": {
+  "items": [],
+  "reach": {
+   "target": "none"
+  },
+  "errors": []
+ }
+}

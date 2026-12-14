@@ -1,0 +1,529 @@
+// Orbit worker. The panel only draws: this file reads the Orca plugin API (D2: project.list,
+// workspace.list, agents.list, agent.status.changed, workspace.*), builds one snapshot and posts
+// it. With the default settings nothing else is read. One optional setting reads more: `bots` runs
+// the orca CLI (src/sources.ts).
+import type { OrcaWorkerApi } from 'orca/worker'
+
+import { parseCenter, sameTitle, sunLabel, sunSpec } from './center.ts'
+import { mergeConfig, type Config } from './config.ts'
+import { applyVisibility, projectChoices, type ProjectChoice } from './filter.ts'
+import { isBotWorkspace, placeWorkspace, planetForProject } from './mapping.ts'
+import { botKey, liveOf, withLive } from './bots.ts'
+import type { BotBody, Live, LiveRow } from './bots.ts'
+import { CLI_BINS, openBotChat, readAsked, readBots } from './sources.ts'
+import type { BotRead, Exec } from './sources.ts'
+
+const DONE_FADE_MS = 10 * 60 * 1000 // D9: a done agent fades over 10 min, then is not drawn
+const OUTCOME_KEEP_MS = 3 * 60 * 60 * 1000
+const FETCH_CONCURRENCY = 5
+const DEBOUNCE_MS = 400
+const BOT_POLL_MS = 45 * 1000 // how often the orca CLI is asked about bots (never faster than BOT_POLL_MIN_MS)
+const BOT_POLL_MIN_MS = 30 * 1000
+// A bot's chats are chat sessions; agent.status.changed is documented for terminal panes (orca-host index.d.ts:314), so an open panel
+// re-reads the bot folders' agents on this timer too (agents.list on those folders only, no CLI), and never shows a stale bot state.
+const BOT_STATE_MS = 15 * 1000
+
+type State = 'working' | 'blocked' | 'waiting' | 'done'
+type Outcome = 'success' | 'failure' | 'cancellation' | 'superseded' | 'interruption' | 'unconfirmed'
+type RawAgent = {
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: State
+  stateStartedAt: number
+  sessionId?: string | null
+  task?: { title: string } | null
+}
+type OrbitAgent = {
+  key: string
+  workspaceId: string
+  terminalId: string | null
+  sessionId: string | null
+  agent: string
+  state: State
+  since: number
+  title: string | null
+  phase: string | null
+  task: string | null
+  outcome: Outcome | null
+}
+type OrbitMoon = { id: string; name: string; branch: string | null; agents: OrbitAgent[] }
+type OrbitPlanet = { id: string; name: string; moons: OrbitMoon[]; live: boolean }
+// What sits in the middle (the `center` setting): the panel draws `label`, and draws nothing when mode is 'none'.
+type SunInfo = { mode: 'agent' | 'project' | 'none'; label: string; project: string }
+type OrbitSnapshot = {
+  at: number
+  sun: SunInfo
+  sunAgent: OrbitAgent | null // the agent that lights the sun, when there is one
+  inner: OrbitMoon[] // the sun project's worktrees: inner moons around the sun
+  planets: OrbitPlanet[]
+  bots: BotBody[] // Orca bots (the `bots` setting): stations and satellites on their own ring; empty when the setting is off or the CLI is not there
+  needs: number
+  notes: string[] // truncation and other honest caveats
+  projects: ProjectChoice[] // every sidebar project, for the control panel's checkboxes
+  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; botsNote: string; tilt: number; scenery: boolean }
+}
+
+/** "Testing · ABC-123" -> "Testing". Claude Code's own titles carry no " · ", so no phase. */
+function phaseOf(title: string | null): string | null {
+  if (!title) return null
+  const i = title.indexOf(' · ')
+  if (i < 1) return null
+  const left = title.slice(0, i).trim()
+  return left.length > 0 && left.length <= 24 ? left : null
+}
+
+let botTimer: ReturnType<typeof setInterval> | null = null
+let botStateTimer: ReturnType<typeof setInterval> | null = null
+export function deactivate(): void {
+  if (botTimer) clearInterval(botTimer)
+  if (botStateTimer) clearInterval(botStateTimer)
+}
+
+// Test seams. Orca calls activate(orca) with no second argument; a test passes a fake CLI runner (and where to look for the CLI).
+export type WorkerDeps = { botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number }
+
+export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
+  const dp: WorkerDeps = deps && typeof deps === 'object' ? deps : {}
+  const agentCache = new Map<string, RawAgent[]>()
+  const dirty = new Set<string>()
+  let fullDirty = true
+  let outcomes: Record<string, { outcome: Outcome; at: number }> = {}
+  let outcomesLoaded: Promise<void> | null = null
+  let last: OrbitSnapshot | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let building: Promise<OrbitSnapshot> | null = null
+  let botWsIds: string[] = [] // the bot folder workspaces the last build saw (the bot state timer re-reads their agents)
+
+  // The settings (storage key `config`, src/config.ts).
+  let config: Config = {}
+  let configLoaded: Promise<void> | null = null
+  const loadConfig = (): Promise<void> => {
+    configLoaded ??= orca.storage.get('config').then((v) => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) config = v as Config
+    })
+    return configLoaded
+  }
+  // Dev only (orbit.config.set {previewAgents: n}): pads the sun's first worktree and the first planet's first worktree with
+  // n fake working agents, to look at how bodies grow. Never set outside a screenshot.
+  // Dev only (orbit.config.set {previewBots: {"<bot name>": "working" | "needs-you"}}): shows those bots in that state, started four
+  // minutes ago, to shoot the look while no bot is in it. Never set outside a screenshot.
+  function padded(s0: OrbitSnapshot): OrbitSnapshot {
+    const pb = config.previewBots
+    const s = pb ? { ...s0, bots: s0.bots.map((b) => (pb[b.name] ? { ...b, state: pb[b.name] as BotBody['state'], since: Date.now() - 4 * 60_000 } : b)) } : s0
+    const n = Math.min(40, Math.floor(config.previewAgents ?? 0))
+    if (n <= 0) return s
+    const fake = (m: OrbitMoon): OrbitMoon => ({
+      ...m,
+      agents: [...m.agents, ...Array.from({ length: n }, (_, i): OrbitAgent => ({ key: `preview-${m.id}-${i}`, workspaceId: m.id, terminalId: null, sessionId: null, agent: 'preview', state: 'working', since: Date.now(), title: null, phase: null, task: `preview agent ${i + 1}`, outcome: null }))]
+    })
+    return {
+      ...s,
+      inner: s.inner.map((m, i) => (i === 0 ? fake(m) : m)),
+      planets: s.planets.map((p) => (p === s.planets.find((q) => q.moons.length > 0) ? { ...p, moons: p.moons.map((m, j) => (j === 0 ? fake(m) : m)) } : p))
+    }
+  }
+
+  // ---------------------------------------------------------------- Orca bots (the `bots` setting, off by default)
+  // Bots are read by running the orca CLI (readBots in sources.ts) on a slow timer, and cached here. A snapshot never waits for it:
+  // build() copies the cache. Off, a missing CLI, a failing CLI and bad output all leave the cache empty and never throw.
+  const botCache = { items: [] as BotBody[], note: '', bin: null as string | null, started: false, polling: false, sig: '', logged: '', inflight: null as Promise<void> | null }
+  const botsReset = (): void => {
+    Object.assign(botCache, { items: [], note: '', bin: null, started: false, sig: '', logged: '' })
+  }
+  const botNote = (r: BotRead): string => (r.error ? `Not shown: ${r.error}.` : `${r.bodies.length} shown${r.unreachable ? `, ${r.unreachable} unreachable` : ''}.`)
+  async function pollBotsOnce(): Promise<void> {
+    try {
+      await loadConfig()
+      if (config.bots !== true) {
+        if (botCache.items.length) schedule()
+        botsReset()
+        return
+      }
+      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec })
+      if (config.bots !== true) return // switched off while the CLI ran
+      if ((r.error ?? '') !== botCache.logged) {
+        botCache.logged = r.error ?? ''
+        if (r.error) orca.log(`bots: ${r.error}`) // once per change of reason, not every poll
+      }
+      const note = botNote(r)
+      const sig = JSON.stringify([r.bodies, note])
+      botCache.bin = r.bin
+      if (sig === botCache.sig) return
+      botCache.sig = sig
+      botCache.items = r.bodies
+      botCache.note = note
+      schedule()
+    } catch (e) {
+      orca.log(`bots poll failed: ${String(e)}`)
+    }
+  }
+  // A bot is red because its newest chat message asked something (BotBody.asked, read by the 45 s poll). Once the person answers, that
+  // flag is stale, and the panel would keep it red until the next poll (and Orca's live state does not help: a short turn is over
+  // before the state timer sees it working). So each state tick re-reads only the chats of bots that are asked, one CLI call each,
+  // and drops the flag the moment the chat shows an answer. It never raises one: a new question waits for the poll.
+  let rechecking = false
+  async function recheckAsked(): Promise<void> {
+    if (rechecking || botCache.inflight || !botCache.bin) return
+    const bin = botCache.bin
+    const items = botCache.items
+    const open = items.filter((b) => b.asked && b.chat)
+    if (!open.length) return
+    rechecking = true
+    try {
+      const still = await Promise.all(open.map((b) => readAsked(bin, b.chat as string, dp.botExec)))
+      if (config.bots !== true || botCache.items !== items) return // switched off, or a poll replaced the list while the CLI ran
+      const cleared = new Set(open.filter((_, i) => !still[i]).map((b) => b.id))
+      if (!cleared.size) return
+      botCache.items = items.map((b) => (cleared.has(b.id) ? { ...b, asked: false } : b))
+      botCache.sig = JSON.stringify([botCache.items, botCache.note])
+      schedule()
+    } catch (e) {
+      orca.log(`bots recheck failed: ${String(e)}`)
+    } finally {
+      rechecking = false
+    }
+  }
+  function pollBots(): Promise<void> {
+    if (botCache.inflight) return botCache.inflight // never two CLI polls at once
+    botCache.polling = true
+    const p = pollBotsOnce().finally(() => {
+      botCache.polling = false
+      botCache.inflight = null
+    })
+    botCache.inflight = p
+    return p
+  }
+  if (botTimer) clearInterval(botTimer) // an activate() after another must not leave the old timer running
+  botTimer = setInterval(() => void pollBots(), Math.max(BOT_POLL_MIN_MS, dp.botPollMs ?? BOT_POLL_MS))
+  if (botStateTimer) clearInterval(botStateTimer)
+  botStateTimer = setInterval(() => {
+    if (config.bots !== true) return
+    void recheckAsked() // a question answered since the last 45 s poll must not stay red until the next one
+    if (botWsIds.length === 0) return
+    for (const id of botWsIds) dirty.add(id)
+    schedule()
+  }, dp.botStateMs ?? BOT_STATE_MS)
+  // The cached bots and the last poll's note, after any poll in flight (a person's click reads the same list the panel drew).
+  orca.panels.handle('orbit.bots.get', async () => {
+    await loadConfig()
+    if (config.bots === true && !botCache.started) {
+      botCache.started = true
+      void pollBots()
+    }
+    await botCache.inflight
+    return { on: config.bots === true, items: config.bots === true ? botCache.items : [], note: config.bots === true ? botCache.note : '' } as never
+  })
+  // A click on a bot: open its chat with `orca bot chats open <chat> --bot <name> --focus`. The chat comes from the cache, never from the panel.
+  orca.panels.handle('orbit.bot.open', async (input: any) => {
+    await loadConfig()
+    if (config.bots !== true) return { ok: false, message: 'Bots are off in the settings.' } as never
+    const b = botCache.items.find((x) => x.id === String(input?.id))
+    if (!b) return { ok: false, message: 'That bot is no longer in the list.' } as never
+    if (!b.chat || !botCache.bin) return { ok: false, message: 'This bot has no open chat to show.' } as never
+    const r = await openBotChat({ bin: botCache.bin, chat: b.chat, name: b.name, exec: dp.botExec })
+    orca.log(`bot chat open: ${r.ok ? 'opened' : 'failed'}`)
+    return r as never
+  })
+
+  orca.panels.handle('orbit.config.set', async (input: any) => {
+    await loadConfig()
+    config = mergeConfig(config, input)
+    if (config.bots !== true) botsReset()
+    await orca.storage.set('config', config as never)
+    // Live: rebuild the sky from the new config and post it, so the panel changes without a reload.
+    fullDirty = true
+    const s = await snapshot(true)
+    orca.panels.post('orbit.snapshot', padded(s) as never)
+    return { config } as never
+  })
+  // Holds the panel's virtual clock at t seconds (a screenshot of planets lined up); t null or missing lets it run again.
+  orca.panels.handle('orbit.clock.set', async (input: any) => {
+    const t = typeof input?.t === 'number' && Number.isFinite(input.t) ? input.t : null
+    orca.panels.post('orbit.clock', { t } as never)
+    return { t } as never
+  })
+  // Opens or closes the settings view from outside (a screenshot); a person clicks the gear.
+  orca.panels.handle('orbit.settings.set', async (input: any) => {
+    orca.panels.post('orbit.settings', { open: input?.open !== false } as never)
+    return { ok: true } as never
+  })
+  // "Reload plugin". The plugin API has no call that restarts a worker, so this is a soft reload: read the config file again, drop
+  // every cache (agents, bots), rebuild the sky and post it. The panel then reloads its own page.
+  orca.panels.handle('orbit.reload', async () => {
+    config = {}
+    configLoaded = null
+    await loadConfig()
+    agentCache.clear()
+    botsReset()
+    fullDirty = true
+    const s = await snapshot(true)
+    orca.panels.post('orbit.snapshot', padded(s) as never)
+    orca.log('soft reload: config re-read, caches cleared, snapshot rebuilt')
+    return { ok: true } as never
+  })
+  orca.panels.handle('orbit.config.get', async () => {
+    await loadConfig()
+    return { config } as never
+  })
+
+  function loadOutcomes(): Promise<void> {
+    outcomesLoaded ??= orca.storage.get('outcomes').then((v) => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) outcomes = v as typeof outcomes
+    })
+    return outcomesLoaded
+  }
+
+  async function mapLimit<T>(items: T[], fn: (item: T) => Promise<void>): Promise<void> {
+    let next = 0
+    const run = async (): Promise<void> => {
+      while (next < items.length) {
+        const item = items[next++] as T
+        await fn(item)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, items.length) }, run))
+  }
+
+  async function build(full: boolean): Promise<OrbitSnapshot> {
+    await loadOutcomes()
+    await loadConfig()
+    if (config.bots === true && !botCache.started) {
+      botCache.started = true
+      void pollBots() // not awaited: the snapshot is built from the cache, and a finished poll posts a new one
+    }
+    const now = Date.now()
+    const notes: string[] = []
+    const [pl, wl] = await Promise.all([
+      orca.host.call('project.list', {}),
+      orca.host.call('workspace.list', { includeStatus: true })
+    ])
+    if (pl.truncated) notes.push('project list truncated by Orca')
+    if (wl.truncated) notes.push('workspace list truncated by Orca')
+    const sidebarProjects = pl.projects.filter((p) => !p.hidden) // hidden in Orca's sidebar: never drawn (D7)
+    const hiddenIds = new Set(pl.projects.filter((p) => p.hidden).map((p) => p.id))
+    // A bot's chat folder is never a planet (the bot ring draws the bot): its agents are read in their own pass below, for the bot's state.
+    const sidebarWorkspaces = wl.workspaces.filter((w) => !(w.projectId && hiddenIds.has(w.projectId)) && !isBotWorkspace(w))
+    const botWorkspaces = config.bots === true ? wl.workspaces.filter((w) => isBotWorkspace(w)) : []
+    botWsIds = botWorkspaces.map((w) => w.id)
+    // The control panel's checkboxes: an unchecked project is treated as if it did not exist (filter.ts). If it is the center
+    // project, the middle stays empty (center none) rather than showing a sun that reads "offline".
+    let center = parseCenter(config.center)
+    const parsedCenter = center
+    const first = sunSpec(center, sidebarProjects, null, config.sunRoots ?? [])
+    const vis = applyVisibility(sidebarProjects, sidebarWorkspaces, { hidden: config.hiddenProjects ?? [], sunProjectId: first.projectId, roots: first.roots })
+    if (vis.centerHidden) center = { kind: 'none' }
+    const projects = vis.projects
+    const workspaces = vis.workspaces
+
+    const live = new Set([...workspaces, ...botWorkspaces].map((w) => w.id))
+    for (const id of [...agentCache.keys()]) if (!live.has(id)) agentCache.delete(id)
+    const wanted = [...workspaces, ...botWorkspaces].filter((w) => full || fullDirty || dirty.has(w.id) || !agentCache.has(w.id))
+    fullDirty = false
+    dirty.clear()
+    await mapLimit(wanted, async (w) => {
+      try {
+        const r = await orca.host.call('agents.list', { workspaceId: w.id })
+        agentCache.set(w.id, r.agents as RawAgent[])
+      } catch {
+        agentCache.delete(w.id)
+      }
+    })
+
+    const projectById = new Map(projects.map((p) => [p.id, p]))
+    // The center (setting `center`): which project is the sun and which agent lights it. An agent-title center with no project named finds
+    // its project from the agents just fetched (the first visible workspace where an agent has that title); until one runs nothing is the sun.
+    let agentProjectId: string | null = null
+    if (center.kind === 'agent' && !center.project) {
+      for (const w of workspaces) {
+        if (w.projectId && (agentCache.get(w.id) ?? []).some((a) => sameTitle(a.title, center.title))) {
+          agentProjectId = w.projectId
+          break
+        }
+      }
+    }
+    const spec = sunSpec(center, projects, agentProjectId, config.sunRoots ?? [])
+    const roots = spec.roots
+    const sunProject = spec.projectId ? projectById.get(spec.projectId) : undefined
+    const planets = new Map<string, OrbitPlanet>()
+    const inner: OrbitMoon[] = []
+    let sunAgent: OrbitAgent | null = null
+    let needs = 0
+    let outside = 0 // agents in a workspace with no project: not drawn (planets are projects only), but counted in the header
+
+    for (const w of workspaces) {
+      const raw = agentCache.get(w.id) ?? []
+      const proj = w.projectId ? projectById.get(w.projectId) : undefined
+      // D18: the planet is the project the sidebar shows; a scratch run belongs to the sun by path.
+      const place = placeWorkspace(w, proj, roots, spec.projectId)
+      if (place.kind === 'none') {
+        // Planets are projects only, so a workspace with no project is not drawn. Its agents still count: a blocked one there needs the
+        // person as much as one on a planet, so it is in "need you", and the header says how many agents are outside any project.
+        if (place.why === 'no project') {
+          for (const a of raw) {
+            if (a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) continue
+            outside++
+            if (a.state === 'blocked' || a.state === 'waiting') needs++
+          }
+        }
+        continue
+      }
+      const inSun = place.kind === 'sun'
+      // Only the sun's own project can hold the sun agent: an agent with the sun's title inside a scratch run never becomes the sun.
+      const isSunProject = inSun && place.moonName === null
+      const drawn: OrbitAgent[] = []
+      raw.forEach((a, idx) => {
+        // The sun's agent never fades out of the snapshot: one idle at its prompt is `done`, and dropping it would put the sun out.
+        const lights = isSunProject && !!spec.title && sameTitle(a.title, spec.title) && !sunAgent
+        if (!lights && a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) return
+        const o = a.sessionId ? outcomes[a.sessionId] : undefined
+        const oa: OrbitAgent = {
+          key: a.sessionId ?? `${w.id}:${a.terminalId ?? 'x'}:${idx}`,
+          workspaceId: w.id,
+          terminalId: a.terminalId,
+          sessionId: a.sessionId ?? null,
+          agent: a.agent ?? 'agent',
+          state: a.state,
+          since: a.stateStartedAt,
+          title: a.title,
+          phase: phaseOf(a.title),
+          task: a.task?.title ?? null,
+          outcome: a.state === 'done' && o ? o.outcome : null
+        }
+        if (lights) {
+          sunAgent = oa
+          return
+        }
+        drawn.push(oa)
+      })
+      if (sunAgent && drawn.length === 0 && !!spec.title && raw.some((a) => sameTitle(a.title, spec.title))) continue
+      if (drawn.length === 0) continue // an emptied worktree moon is not drawn (D9), and a project with no live agent is not drawn (D7)
+      const moon: OrbitMoon = { id: w.id, name: place.kind === 'sun' && place.moonName ? place.moonName : w.name, branch: w.branch, agents: drawn }
+      if (place.kind === 'sun') inner.push(moon)
+      else {
+        let planet = planets.get(place.id)
+        if (!planet) {
+          planet = { id: place.id, name: place.name, moons: [], live: true }
+          planets.set(place.id, planet)
+        }
+        planet.moons.push(moon)
+      }
+    }
+    for (const a of [sunAgent, ...inner.flatMap((m) => m.agents), ...[...planets.values()].flatMap((p) => p.moons.flatMap((m) => m.agents))]) {
+      if (a && (a.state === 'blocked' || a.state === 'waiting')) needs++
+    }
+    // Each bot's state, from its folder workspace's agents and status (bots.ts liveOf); the workspace's name is the bot's name.
+    const botRows = new Map<string, LiveRow[]>()
+    for (const w of botWorkspaces) {
+      const k = botKey(w.name)
+      const rows = botRows.get(k) ?? []
+      rows.push({ agents: agentCache.get(w.id) ?? [], status: (w as { status?: { state: string; unread?: boolean } }).status ?? null })
+      botRows.set(k, rows)
+    }
+    const botLive = new Map<string, Live>([...botRows].map(([k, rows]) => [k, liveOf(rows)]))
+    const bots = config.bots === true ? withLive(botCache.items, botLive) : []
+    needs += bots.filter((b) => b.state === 'needs-you').length
+    // D7: every sidebar-visible project is a planet, busy or idle. Hidden projects were
+    // dropped above; the sun's project and scratch runs are not planets (D18). An idle one is drawn small and dim, in the slot its name sorts to.
+    for (const p of projects) {
+      if (planets.has(p.id)) continue
+      const pf = planetForProject(p, roots, spec.projectId)
+      if (pf) planets.set(p.id, { id: pf.id, name: pf.name, moons: [], live: false })
+    }
+    if (outside > 0) notes.push(`${outside} ${outside === 1 ? 'agent' : 'agents'} outside any project`)
+    const all = [...planets.values()]
+    const sun: SunInfo = {
+      mode: center.kind,
+      label: sunLabel(center, { projectName: sunProject?.name ?? null, running: !!sunAgent, override: config.centerLabel }),
+      project: sunProject?.name ?? ''
+    }
+    const snap: OrbitSnapshot = {
+      at: now,
+      sun,
+      sunAgent,
+      inner,
+      planets: all.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+      bots,
+      needs,
+      notes,
+      projects: projectChoices(sidebarProjects, config.hiddenProjects ?? [], config.sunRoots ?? []),
+      // a project given by name or folder is shown as its id, so the gear list's select finds the option
+      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: config.bots === true, botsNote: config.bots === true ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false }
+    }
+    last = snap
+    return snap
+  }
+
+  function snapshot(full: boolean): Promise<OrbitSnapshot> {
+    // One build at a time; a caller during a build waits for it, then asks again if it needs more.
+    const run = (building ?? Promise.resolve(null as unknown as OrbitSnapshot)).catch(() => null).then(() => build(full))
+    building = run
+    const clear = (): void => {
+      if (building === run) building = null
+    }
+    run.then(clear, clear) // handles the rejection too: an unhandled one would crash the worker
+    return run
+  }
+
+  function schedule(): void {
+    if (timer) return
+    timer = setTimeout(() => {
+      timer = null
+      snapshot(false)
+        .then((s) => {
+          orca.panels.post('orbit.snapshot', padded(s) as never)
+          orca.log(`posted snapshot after event (${s.needs} need you)`)
+        })
+        .catch((e) => orca.log(`snapshot failed: ${String(e)}`))
+    }, DEBOUNCE_MS)
+  }
+
+  orca.events.on('agent.status.changed', async (p) => {
+    try {
+    const outcome = p.mainAgent?.outcome
+    if (outcome && p.sessionId) {
+      await loadOutcomes()
+      outcomes[p.sessionId] = { outcome, at: Date.now() }
+      const cutoff = Date.now() - OUTCOME_KEEP_MS
+      for (const [k, v] of Object.entries(outcomes)) if (v.at < cutoff) delete outcomes[k]
+      void orca.storage.set('outcomes', outcomes as never)
+    }
+    // Only workspaceListId matches the ids workspace.list gives; without it, resync everything.
+    if (p.workspaceListId) dirty.add(p.workspaceListId)
+    else fullDirty = true
+    schedule()
+    } catch (e) {
+      orca.log(`status event failed: ${String(e)}`)
+    }
+  })
+  orca.events.on('workspace.created', () => {
+    fullDirty = true
+    schedule()
+  })
+  orca.events.on('workspace.removed', () => {
+    fullDirty = true
+    schedule()
+  })
+
+  orca.panels.handle('orbit.snapshot', async (input: any) => {
+    const s = input?.full || !last ? await snapshot(true) : last
+    return padded(s) as never
+  })
+  // D5: a moonlet in a terminal pane focuses that pane; otherwise the panel shows its card only.
+  orca.panels.handle('orbit.focus', async (input: any) => {
+    const r = await orca.host.call('terminal.focus', { terminalId: String(input?.terminalId) })
+    return r as never
+  })
+  // The panel reports its own real frame time now and then; it lands in `orca plugin logs`.
+  orca.panels.handle('orbit.perf', async (input: any) => {
+    orca.log(`panel frame time: mean ${Number(input?.mean).toFixed(2)} ms (planet surfaces ${Number(input?.ball).toFixed(2)} ms), p95 ${Number(input?.p95).toFixed(2)} ms over ${input?.frames} frames, canvas ${input?.w}x${input?.h} at ${input?.dpr}x, reduced motion ${input?.reduced}`)
+    return { ok: true } as never
+  })
+  orca.panels.handle('orbit.motion.get', async () => ({ motion: ((await orca.storage.get('motion')) as string | null) ?? 'auto' }) as never)
+  orca.panels.handle('orbit.motion.set', async (input: any) => {
+    const motion = input?.motion === 'reduced' || input?.motion === 'full' ? input.motion : 'auto'
+    await orca.storage.set('motion', motion)
+    orca.panels.post('orbit.motion', { motion } as never)
+    return { motion } as never
+  })
+}

@@ -1,0 +1,108 @@
+# Orbit
+
+A calm night-sky view of your Orca agents, in Orca's right sidebar. Every project is a planet, every agent is a small light, and anything waiting on you pulses amber. It is drawn on one canvas (painterly planets lit from the middle, three drifting star layers, a smudged nebula, an aurora curtain under an agent that needs you, thin links between the agents of one project, a shooting star when an agent finishes), with optional extra scenery (a galaxy, nebula clouds, an asteroid belt, planet rings, a sun corona) and an optional view angle that tips the solar system toward you.
+
+Out of the box nothing sits in the middle and nothing is read from your disk: it uses only Orca's plugin API (projects, workspaces, agent status). Everything specific to how you work is a setting.
+
+The sky works on every platform Orca runs on. **The optional bot ring is tested on macOS only:** it looks for Orca's command line tool on the PATH and then in the macOS app's own folder, so on Windows or Linux it finds the `orca` tool only if it is on the PATH.
+
+## Install
+
+```sh
+orca plugin install <folder or git url of this repo>     # Orca lists the access it asks for and a fingerprint; re-run with --approve <fingerprint>
+orca plugin open <plugin key>                           # or click the Orbit button in the right sidebar
+```
+
+Access it asks for, and why:
+
+| capability | why |
+|---|---|
+| `workspace:read` | list your projects and workspaces |
+| `agent:read` | list the agents in each workspace and hear when one changes state |
+| `workspace:write` | focus an agent's terminal pane when you click its dot (Orca has no narrower capability for `terminal.focus`) |
+| `storage:own` | keep the settings and the last outcome of each agent in the plugin's own storage |
+
+The optional bot ring runs the `orca` command line tool. A trusted worker may run commands, and Orca has no capability for that, so the list above is complete.
+
+## What you see
+
+- **Planets** = every project visible in Orca's sidebar, busy or idle. The label is the project's name as the sidebar shows it. A busy planet grows with the agents orbiting it on a capped curve (radius 9 to 19 logical units), so one busy project never takes over the panel. An idle project is a small dim planet; its name shows when it does not land on another name (hover always shows it). A project keeps its ring and starting angle whether busy or idle. Projects you hide in Orca's sidebar are never drawn. Planets are projects only: a workspace with no project is not drawn (its agents still count: the header says "N agents outside any project" and a blocked one counts in "need you"), and an Orca bot's own chat folder (`.orca/bots/<bot>`, where a bot's chats run) is never a planet, with the bot ring on or off; the ring draws the bot.
+- **One dot = one agent.** A project with one worktree: its agents orbit the planet directly. Two or more worktrees: each is a faint ring around the planet and its agents sit on its ring; the worktree name and branch show on hover. A worktree with no agent draws nothing. The header's "N agents" is the dots drawn, and "N projects" is every planet drawn, busy or idle. With nothing to draw, the panel says how to start.
+- **Amber, slow breathing pulse** = an agent blocked or waiting on you; the count shows in the header. A bot that needs you is red (see "Orca bots").
+- **Soft green** = done; it fades over 10 minutes.
+- **Hover** a dot, ring or planet for its card (task, state and clock, outcome, agent, worktree, branch, project, phase, ticket key). **Click a planet** to zoom into its system (Esc or "← all" to leave). **Click an agent dot or the sun** to focus its terminal pane; chat-mode agents have no pane, so the click pins the card instead.
+- **Planet look and spin.** Each planet's look comes from a hash of its project id (`panel/look.js`, tested in `test/look.test.ts`): two hues from blue to lilac, one of four patterns (bands, craters, storm, polar caps) and a small band tilt. The same id gives the same look on every reload. Each planet turns on its own axis, one turn in 100 to 190 s.
+- **View angle.** The gear panel's View angle tips the plane toward you (`panel/tilt.js`: a place y on the plane is drawn at y x cos(angle), with depth y x sin(angle); tested in `test/tilt.test.ts`). Which body is under the pointer is `panel/pick.js` (tested in `test/pick.test.ts`), and `test/panel-view.test.ts` runs the real panel under node to check that 0° draws exactly what it drew before the setting existed.
+- **Extra scenery** (`panel/scenery.js`, tested in `test/scenery.test.ts`). The fixed parts are drawn once into sprites (the deep sky is baked into the backdrop), so a frame copies a few images and strokes a few arcs. Light comes from the middle, as on the planets. The green streak from a finishing agent is a different thing from the faint blue-white meteor of the scenery, which means nothing.
+- **Phase and ticket.** The hover card shows a phase when an agent's terminal title reads `<Phase> · <KEY>` (for example `Testing · ABC-123`), and a ticket row when a tracker-style key (`ABC-123`) is in the title, branch, worktree or task. A key with one digit (`UTF-8`, `GPT-4`) counts only in the branch name. Orca passes the title through to `agents.list` unchanged. Both rows show only on a match.
+
+## Settings
+
+Click the gear in the panel header. A change applies at once and is saved in the plugin's config (`storage.json` under `<Orca user data>/plugins-data/<plugin key>/`, key `config`), which stays the source of truth.
+
+| setting | in the gear panel | what it does |
+|---|---|---|
+| **Projects** (`hiddenProjects`) | one checkbox per sidebar project, "Show all" | An unchecked project is not drawn and its agents do not count in the header or the "need you" count. Default: all shown, and a project you add later is shown. A project that is the center, when unchecked, leaves the middle empty. |
+| **Center** (`center`) | a list: Nothing in the middle, any project, or an agent title | `none` (default): nothing in the middle, every project is a planet. `project:<id, name or folder>`: that project is the sun; its agents orbit it and it has no planet. `<title>`: the project where an agent with that title runs is the sun, and that agent is its light (until one runs nothing is). `<title>@<project>`: the same, limited to that project. |
+| **Label under the sun** (`centerLabel`) | a text box when a center is set | The words under the sun. Default: the project name, or `<project> · <title>` for an agent center (with " offline" when it does not run). |
+| **Motion** | Follow the system / Reduced / Full | Reduced draws one still frame: no orbit, spin, drift, pulse or shooting star, and amber stays amber. Follow the system obeys `prefers-reduced-motion`. |
+| **View angle** (`tilt`) | a slider under View, 0° (top-down) to 65° | How far the solar system is tipped away from a straight top-down view, like an orrery on a table seen from a chair. Default 0 (top-down, the picture as it always was). Orbits flatten into ellipses as the angle grows; planets, agents, the sun and the bots stay round and the same size; nearer bodies draw over farther ones and every planet name draws on top, upright. Hover and click follow the tipped places, and pick the body in front where two overlap. Saved when you let go of the slider; the sky follows while you drag. A value outside 0 to 65 is held to that range; anything that is not a number goes back to 0. |
+| **Extra scenery** (`scenery`) | a checkbox under View | On by default. A distant galaxy and nebula clouds, a few twinkling stars, now and then a faint shooting star across the far sky, an asteroid belt between two planet orbits, a soft trail behind each busy planet, a corona and slow edge flares on the sun, a thin rim of air on each planet's lit side, and rings on some planets (which ones comes from the project id, so a planet keeps its ring). None of it is a project, an agent or a bot, and none of it answers a hover or a click. Off draws the plain sky. Reduced motion draws all of it as one still frame. |
+| **Orca bots** (`bots`) | a checkbox | Off by default. See "Orca bots". |
+| **Reload plugin** | a button | Reads the config again, clears what the worker remembers and redraws the sky and the panel. It does not restart the worker: the plugin API has no call for that. |
+
+### Advanced
+
+These settings have no box in the gear panel. They go through the worker: in a development plugin, `orca plugin dev request <dir> orbit.config.set --data '{"sunRoots":["/path/to/scratch-"]}'`. Each key you send replaces that key; an empty value clears it. `orbit.config.get` prints the config.
+
+| setting | what it does |
+|---|---|
+| `sunRoots` | Scratch-run folders that belong to the sun, so a throwaway clone does not become a planet. A list of path prefixes, or `{ "prefix": "...", "label": "Lab" }` entries: a prefix ending in `-` or `/` matches any path that starts with it, any other prefix matches itself and what is inside. A project under a root orbits the sun as a moon named `<label> <name>` (a folder named `run-<id>` shows as `<label> run <id>`; the default label is `Experiment`). In the gear panel these projects sit in a collapsed "Scratch runs" group. Applies only when there is a sun. |
+
+Example, a center that is the agent titled `Lead` in a project called `Hub`:
+
+```sh
+orca plugin dev request . orbit.config.set --data '{"center":"Lead@Hub","centerLabel":"Main desk"}'
+```
+
+Keys for development and screenshots are in [DEVELOP.md](DEVELOP.md).
+
+## Orca bots (optional, off by default)
+
+Turn on "Show Orca bots" in the gear panel (`bots`). Orca's own bots (the kind `orca bot list` prints) have chats and no project, so they do not fit a planet. They orbit on a ring of their own outside the planets:
+
+- **A station** is a bot with two or more chats: a habitat wheel on spokes round a hub, a truss with two solar wings, a docking arm with a ship docked on it, and a few lit windows. It grows with its chats on a capped curve. **A satellite** is a bot with one chat: a small box with two solar wings, a dish, an antenna and a beacon. Both are lilac and steel, so they never read as an agent (cyan) or as needing you (amber), and both are lit from the middle like the planets, with a shadow side, turning to keep the same face to the middle as they go round (so a station's wings lie along its orbit and never stick out past the panel's edge).
+- **Motion.** Active: the wheel turns once a minute, the windows breathe, the beacon blinks, a soft halo breathes. Idle: still, lights on. Paused: grey and dim, no lights. Reduced motion: still, lights on, nothing blinks. The fixed parts are drawn once into sprites (`panel/bots.js`, tested in `test/bots-plan.test.ts`).
+- **State.** `paused` is the bot's own flag from the CLI and wins over everything. Otherwise the state comes from Orca's own report on the folder workspace where the bot's chats run (`agents.list` and `workspace.list`): `working` while a turn runs, `needs you` (red) when it is blocked, waiting, asks permission or asked a question (see "When a bot is red"), else `idle`.
+- **Hover** for its card: name, what it is for (the `specialty` field `orca bot list` reports, cut at 200 characters), which agent, chat count, last activity. **Click** to open its chat: its home chat, else its newest open chat (`orca bot chats open <chat> --bot <name> --focus`).
+- **How it reads them.** The plugin API has no bots call, so the worker runs `orca bot list --json` and `orca bot chats --bot <name> --json` (an argument list, no shell) every 45 seconds, caches the answer, and never makes a snapshot wait for it. It also reads the click chat with `orca agent read <chat> --limit 6 --json` to see whether the bot's last turn ended on a question. Of a bot's chats it keeps only the newest activity time, one chat id and that yes or no; what a bot was asked or said is dropped.
+- **When a bot is red.** Blocked, waiting or a permission prompt (Orca's own agent state) is red until it is dealt with. A bot whose last turn ended asking you something in its chat (a final question, a line led by a red circle that holds a question mark, or a yellow line that says "waiting on you"; a red circle with no question, such as a failed check, does not count) is red only while Orca marks its chats unread (`workspace.list` status `unread`): open the chat and it calms, the bot's next turn raises it again. If Orca gives no `unread` value, the question stays red.
+- **The CLI is optional.** With the setting off nothing runs. With it on and no `orca` on the PATH (or in the macOS app's own folder), a failing call, a timeout or output that is not the expected JSON, the ring stays empty, the reason shows under the checkbox and in `orca plugin logs`, and the panel does not error. Bots on other computers (`unreachable`) are counted and not drawn.
+
+## Motion
+
+A force field keeps planets apart (`panel/field.js`, tested in `test/field.test.ts`): two planets stay at least rA + rB + 0.6 x the larger radius apart, a pair closer than that is pushed apart along the line between them, and it eases back as the crowd passes. The sun does not move. A planet's name tries under, above, right, then left of it to stay clear of other names and planets. Orbit periods: agents 100-135 s a lap, planets 225-280 s; nothing orbits faster than 100 s. Drawing is capped at 30 frames a second, and the panel logs its real frame time every 30 s (`orca plugin logs <plugin key>`). Screenshot and test requests (holding the clock, forcing motion) are in [DEVELOP.md](DEVELOP.md).
+
+## Text and theme
+
+Nothing in the panel is under 13 px (planet names 15, the center label 17, the hover card 15). The settings view uses Orca's own theme variables (`--orca-*`, light or dark); the sky, the header over it and the hover card are a fixed night sky by design.
+
+## Develop
+
+```sh
+orca plugin types .               # typings into .orca/
+orca plugin validate .
+orca plugin test .                # node --experimental-strip-types --test test/*.test.ts
+orca plugin dev load .            # needs --approve <fingerprint> the first time
+orca plugin shot local.orbit-panel --panel orbit --width 360
+```
+
+See [DEVELOP.md](DEVELOP.md) for development keys and screenshot requests. Tests cover the pure parts (center and mapping, the settings merge, project filtering, planet look, force field, system planning, the bot mapping and ring planner), the CLI runner against a fake `orca` executable, a stub-driven run of the real worker (every handler the panel calls), and a scan that fails if a file names its author's own setup or a test fixture carries real text (a dollar amount, a PR number or a home-relative path).
+
+## Credits
+
+Orbit was inspired by [Infinitary](https://github.com/infinitary-labs/infinitary-apps), from Kun Chen, the creator of [firstmate](https://github.com/kunchenguid/firstmate). Orbit's colour palette and type choices come from Infinitary's design tokens; see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

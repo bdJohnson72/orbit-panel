@@ -1,0 +1,44 @@
+{
+ "id": "fixture",
+ "ok": true,
+ "result": {
+  "orcaSessionId": "fixture",
+  "kind": "chat",
+  "agent": "claude",
+  "source": "chat",
+  "entries": [
+   {
+    "kind": "message",
+    "role": "user",
+    "text": "Is it your job to clean up old branches and sessions too? [Image #1]\n[image]"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "Yes for sessions, partly for branches. Old sessions are already in my scope, and that's what I cleaned up earlier. Branches aren't in my instructions yet, but they fit: they pile up and make the list hard to read. Before I propose deleting any, I'd check each one for uncommitted changes, unmerged commits and a live session. I'd only list branches where all three come back clean, and I'd never delete one that holds unmerged work.\n\nThe session in your screenshot is not an old one. It's still working on a task it was given this morning, so I'd leave it alone.\n\nWant me to add branches to my scope, make the first pass read-only, and put the list in the morning summary?\n\n- 🟢 Sessions › old session cleanup is in scope\n- 🟡 Branches › not in scope yet, no list made\n- 🔴 Branches › add to my scope and make a read-only list? [yes | no]"
+   },
+   {
+    "kind": "message",
+    "role": "user",
+    "text": "Yes, please handle branches. I know that session is fine, but there must be a hundred old branches in there."
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "running"
+   }
+  ],
+  "limited": true,
+  "state": "working"
+ }
+}

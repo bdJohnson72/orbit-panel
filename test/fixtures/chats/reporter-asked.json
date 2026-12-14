@@ -1,0 +1,44 @@
+{
+ "id": "fixture",
+ "ok": true,
+ "result": {
+  "orcaSessionId": "fixture",
+  "kind": "chat",
+  "agent": "claude",
+  "source": "chat",
+  "entries": [
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "the nightly check is set up and i ran it once to confirm ✅ it reads the build log and flags any step that took twice its usual time. my run just now came back clean: 14 steps, none slow.\n\nheads up: disk on the build machine is at 81%. one more big cache and the check will start warning.\n\n🟢 nightly check › live, i ran it: clean\n🟡 disk › 81% used, watching"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "the weekly tidy-up finished early. it closed 3 stale tasks, not the dozen you might have hoped for, and the reason holds up.\n\nit read all 40 open tasks, checked each one for a finished linked change, and closed only the 3 with proof. the rest are half done or wait on a decision from you.\n\nthe one quick win is yours: the 'rename the export button' task looks done. one click if you agree.\n\n🟢 tidy-up › 40 → 37, 3 closed with proof\n🔴 tidy-up › close the export button task? [close it | leave it]\n🟡 disk › 81% used, watching"
+   }
+  ],
+  "limited": true,
+  "state": "done"
+ }
+}

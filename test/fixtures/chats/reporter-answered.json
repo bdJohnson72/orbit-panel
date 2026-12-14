@@ -1,0 +1,34 @@
+{
+ "id": "fixture",
+ "ok": true,
+ "result": {
+  "orcaSessionId": "fixture",
+  "kind": "chat",
+  "agent": "claude",
+  "source": "chat",
+  "entries": [
+   {
+    "kind": "message",
+    "role": "user",
+    "text": "close the export button task"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "tool",
+    "name": "Bash",
+    "state": "completed"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "closed ✅ i checked first. the export button reads 'Export' in the main branch, and the task now links the change that did it. 37 → 36 open.\n\n🟢 tidy-up › export button task closed\n🟡 disk › 81% used, watching\n🟢 nightly check › live"
+   }
+  ],
+  "limited": true,
+  "state": "done"
+ }
+}
