@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 import activate, { deactivate } from '../src/worker.ts'
 import type { WorkerDeps } from '../src/worker.ts'
+import { stageSubagents } from './helpers/subagent-fixture.ts'
 
 after(() => deactivate()) // the worker polls on a timer that would keep node alive
 
@@ -181,13 +182,15 @@ const botList = JSON.stringify({ ok: true, result: { bots: [
   { id: 'b2', name: 'Notes', agent: 'codex', paused: true, specialty: 'Takes notes.', chats: { count: 1, home: true } }
 ], unreachable: [] } })
 const chatsFor = (name: string) => JSON.stringify({ ok: true, result: { bot: name, chats: [{ id: `home-${name === 'Notes' ? 2 : 1}`, title: 'Home', lastActivityAt: NOW_BOT - 5000, home: true, closed: false }] } })
-function fakeCli(over: Partial<Record<'list' | 'chats' | 'open', string>> = {}, code: string | number = 0) {
+function fakeCli(over: Partial<Record<'list' | 'chats' | 'open' | 'items' | 'workers', string>> = {}, code: string | number = 0) {
   const calls: Call[] = []
   const exec = async (file: string, args: string[]) => {
     calls.push([file, args])
     if (code !== 0) return { code, stdout: '' }
     if (args[1] === 'list') return { code: 0, stdout: over.list ?? botList }
     if (args[2] === 'open') return { code: 0, stdout: over.open ?? JSON.stringify({ ok: true, result: {} }) }
+    if (args[1] === 'item') return { code: 0, stdout: over.items ?? JSON.stringify({ ok: true, result: { items: [] } }) }
+    if (args[0] === 'orchestration') return { code: 0, stdout: over.workers ?? JSON.stringify({ ok: true, result: { workers: [] } }) }
     return { code: 0, stdout: over.chats ?? chatsFor(args[3]) }
   }
   return { calls, deps: { botExec: exec, botBins: ['fake-orca'] } as WorkerDeps }
@@ -456,4 +459,75 @@ test('the recheck only ever clears: a chat that now asks something new does not 
   await new Promise((r) => setTimeout(r, 300))
   const s = await o.call('orbit.snapshot', { full: true })
   assert.equal(s.bots.find((b: any) => b.name === 'Mail Watch').state, 'idle')
+})
+
+// ---- Subagents inside a session (src/subagents.ts). The staged fixture session holds 2 running subagents, 1 just finished, and 2
+// that must not be drawn (crashed long ago, finished long ago). Orca's sessionId names the transcript; deps.findTranscript points there.
+const subFixture = stageSubagents(Date.now())
+after(() => subFixture.cleanup())
+const toFixture = (ids: string[]) => async (id: string) => (ids.includes(id) ? subFixture.transcript : null)
+const allAgents = (s: any) => [s.sunAgent, ...s.inner.flatMap((m: any) => m.agents), ...s.planets.flatMap((p: any) => p.moons.flatMap((m: any) => m.agents))].filter(Boolean)
+const subRows = (subs: any[]) => subs.map((x: any) => [x.label, x.state])
+const FIXTURE_ROWS = [['Tax tables council: ux-expert', 'working'], ['Tax tables council: api-expert', 'working'], ['Tax tables adversarial challenge', 'finished']]
+
+test('subagents: the agent whose session started them carries them (2 working, 1 finished); another agent carries none', async () => {
+  const o = boot({}, {}, { findTranscript: toFixture(['s-1']) })
+  const s = await o.call('orbit.snapshot', { full: true })
+  const by = new Map(allAgents(s).map((a: any) => [a.sessionId, a]))
+  assert.deepEqual(subRows((by.get('s-1') as any).subs), FIXTURE_ROWS)
+  assert.deepEqual((by.get('s-2') as any).subs, [])
+})
+
+test('subagents: a parent done past the fade stays drawn while a subagent works (control: with none it fades out as before)', async () => {
+  const old = Date.now() - 60 * 60 * 1000
+  const parent = { 'w-lab': [{ terminalId: 't-9', title: 'council', agent: 'claude', state: 'done', stateStartedAt: old, sessionId: 's-old' }] }
+  const kept = await boot({}, parent, { findTranscript: toFixture(['s-old']) }).call('orbit.snapshot', { full: true })
+  assert.ok(allAgents(kept).some((a: any) => a.sessionId === 's-old' && a.subs.length === 3))
+  const gone = await boot({}, parent, { findTranscript: toFixture([]) }).call('orbit.snapshot', { full: true })
+  assert.ok(!allAgents(gone).some((a: any) => a.sessionId === 's-old'))
+})
+
+test('subagents: a bot carries its chat sessions\' subagents and the workers its open items link, working first', async () => {
+  const items = JSON.stringify({ ok: true, result: { items: [{ number: 3, links: [{ kind: 'dispatch', ref: 'ctx_w1', title: 'apply the writes', startedAt: Date.now() - 1000, settledAt: null, state: 'running' }] }] } })
+  const cli = fakeCli({ items, workers: JSON.stringify({ ok: true, result: { workers: [{ dispatchId: 'ctx_w1', liveness: 'live' }] } }) })
+  const only = cli.deps.botExec!
+  cli.deps.botExec = (f, a) => (a[1] === 'item' && a[4] !== 'Mail Watch' ? Promise.resolve({ code: 0, stdout: '{"ok":true,"result":{"items":[]}}' }) : only(f, a)) // only Mail Watch has an item
+  const ws = { id: 'folder:mw', kind: 'folder', name: 'Mail Watch', path: `${HOME}/.orca/bots/mail-watch-2`, project: null, projectId: null, branch: null, hostId: null }
+  const o = boot({ bots: true }, { 'folder:mw': [{ terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: Date.now() - 5000, sessionId: 's-mw' }] }, { ...cli.deps, findTranscript: toFixture(['s-mw']) }, [ws])
+  await o.call('orbit.bots.get')
+  const s = await o.call('orbit.snapshot', { full: true })
+  const mw = s.bots.find((b: any) => b.name === 'Mail Watch')
+  const key = (r: any[]) => r.join('|')
+  assert.deepEqual(subRows(mw.subs).map(key).sort(), [['apply the writes', 'working'], ...FIXTURE_ROWS].map(key).sort())
+  assert.deepEqual(mw.subs.map((x: any) => x.state), ['working', 'working', 'working', 'finished']) // working first, then by start
+  assert.deepEqual(mw.subs.map((x: any) => x.kind).sort(), ['subagent', 'subagent', 'subagent', 'worker'])
+  assert.ok(cli.calls.some(([, a]) => JSON.stringify(a) === JSON.stringify(['bot', 'item', 'list', '--bot', 'Mail Watch', '--json'])))
+  assert.deepEqual(s.bots.find((b: any) => b.name === 'Notes').subs, []) // control: the other bot has no session and no workers
+})
+
+test('subagents: one that starts with no Orca event is posted by the subs timer (control: before it starts it is not there)', async () => {
+  const st = stageSubagents(Date.now())
+  try {
+    const o = boot({}, {}, { findTranscript: async (id) => (id === 's-cap' ? st.transcript : null), subsMs: 40 })
+    const s = await o.call('orbit.snapshot', { full: true })
+    const cap = (snap: any) => allAgents(snap).find((a: any) => a.sessionId === 's-cap')
+    assert.equal(cap(s).subs.length, 3)
+    const { writeFileSync } = await import('node:fs')
+    const dir = st.transcript.replace(/\.jsonl$/, '') + '/subagents'
+    writeFileSync(`${dir}/agent-a06.jsonl`, '{}\n')
+    writeFileSync(`${dir}/agent-a06.meta.json`, JSON.stringify({ agentType: 'Explore', description: 'late joiner' }))
+    await waitFor(() => o.posts.some(([n, d]) => n === 'orbit.snapshot' && cap(d)?.subs.some((x: any) => x.label === 'late joiner' && x.state === 'working')))
+  } finally {
+    st.cleanup()
+  }
+})
+
+test('previewSubagents (dev): n working and one finished fake subagent on the first agent and the named bot, only while set', async () => {
+  const o = boot({ previewSubagents: { n: 2, bot: '' } })
+  const s = await o.call('orbit.snapshot', { full: true })
+  const withSubs = allAgents(s).filter((a: any) => a.subs.length)
+  assert.equal(withSubs.length, 1)
+  assert.deepEqual(withSubs[0].subs.map((x: any) => x.state), ['working', 'working', 'finished'])
+  await o.call('orbit.config.set', { previewSubagents: 0 })
+  assert.equal(allAgents(await o.call('orbit.snapshot', { full: true })).filter((a: any) => a.subs.length).length, 0)
 })

@@ -29,7 +29,10 @@ const PURPOSE_MAX = 200
 
 export type BotState = 'needs-you' | 'working' | 'idle' | 'paused'
 export type RawBot = { id: string; name: string; agent: string; paused: boolean; purpose: string; chats: number }
-export type ChatFacts = { lastActivityAt: number | null; chat: string | null; asked?: boolean } // chat = the one a click opens; asked = parseAsked of that chat
+import type { Sub } from './subagents.ts'
+
+// chat = the one a click opens; asked = parseAsked of that chat; workers = the Orca workers it started (subagents.ts workersFromItems)
+export type ChatFacts = { lastActivityAt: number | null; chat: string | null; asked?: boolean; workers?: Sub[] }
 export type BotBody = {
   id: string
   name: string
@@ -42,6 +45,8 @@ export type BotBody = {
   asked: boolean // its last turn ended asking a person something (parseAsked)
   since: number | null // when the current needs-you or working state began (Orca's stateStartedAt), for the elapsed time
   chat: string | null
+  workers: Sub[] // Orca workers it started that are running or just ended (from the CLI poll)
+  subs: Sub[] // what the sky draws round it: those workers and the Claude Code subagents of its chat sessions (set on each build)
 }
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 
@@ -187,7 +192,7 @@ export function botBodies(bots: RawBot[], facts: Map<string, ChatFacts>, live: M
       const asked = f?.asked === true
       const at = f?.lastActivityAt ?? null
       const [state, since] = settle(b.paused, l, asked, at)
-      return { id: b.id, name: b.name, kind: b.chats >= STATION_MIN_CHATS ? 'station' : 'satellite', agent: b.agent, purpose: b.purpose, chats: b.chats, lastActivityAt: at, state, asked, since, chat: f?.chat ?? null }
+      return { id: b.id, name: b.name, kind: b.chats >= STATION_MIN_CHATS ? 'station' : 'satellite', agent: b.agent, purpose: b.purpose, chats: b.chats, lastActivityAt: at, state, asked, since, chat: f?.chat ?? null, workers: f?.workers ?? [], subs: f?.workers ?? [] }
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }

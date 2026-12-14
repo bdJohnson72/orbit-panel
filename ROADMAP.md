@@ -1,6 +1,6 @@
 # Orbit roadmap
 
-Published as v1.0.0 at https://github.com/bdJohnson72/orbit-panel (MIT). Items below are ideas and open work, in rough order.
+Published at https://github.com/bdJohnson72/orbit-panel (MIT), latest release v1.0.2. Items below are ideas and open work, in rough order.
 
 ## Done
 

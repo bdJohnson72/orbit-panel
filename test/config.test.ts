@@ -101,3 +101,10 @@ test('previewBots keeps only working or needs-you by bot name, and an empty valu
   assert.equal(mergeConfig({ previewBots: { A: 'working' } }, { previewBots: {} }).previewBots, undefined)
   assert.equal(mergeConfig({}, { previewBots: ['working'] }).previewBots, undefined)
 })
+
+test('previewSubagents (dev) keeps n (1-6) and a bot name; a number alone means the first bot; 0 or empty clears it', () => {
+  assert.deepEqual(mergeConfig({}, { previewSubagents: { n: 2, bot: 'Desk' } }), { previewSubagents: { n: 2, bot: 'Desk' } })
+  assert.deepEqual(mergeConfig({}, { previewSubagents: 9 }), { previewSubagents: { n: 6, bot: '' } })
+  assert.deepEqual(mergeConfig({ previewSubagents: { n: 2, bot: 'Desk' } }, { previewSubagents: 0 }), {})
+  assert.deepEqual(mergeConfig({ previewSubagents: { n: 2, bot: 'Desk' } }, { previewSubagents: '' }), {})
+})

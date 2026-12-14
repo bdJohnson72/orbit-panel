@@ -1,7 +1,8 @@
 // Orbit worker. The panel only draws: this file reads the Orca plugin API (D2: project.list,
 // workspace.list, agents.list, agent.status.changed, workspace.*), builds one snapshot and posts
-// it. With the default settings nothing else is read. One optional setting reads more: `bots` runs
-// the orca CLI (src/sources.ts).
+// it. It also lists each live agent session's subagents folder (src/subagents.ts: a stat of each file and the small meta.json, never
+// a transcript), so the subagents an agent or bot started orbit it. One optional setting reads more: `bots` runs the orca CLI
+// (src/sources.ts).
 import type { OrcaWorkerApi } from 'orca/worker'
 
 import { parseCenter, sameTitle, sunLabel, sunSpec } from './center.ts'
@@ -10,7 +11,9 @@ import { applyVisibility, projectChoices, type ProjectChoice } from './filter.ts
 import { isBotWorkspace, placeWorkspace, planetForProject } from './mapping.ts'
 import { botKey, liveOf, withLive } from './bots.ts'
 import type { BotBody, Live, LiveRow } from './bots.ts'
-import { CLI_BINS, openBotChat, readAsked, readBots } from './sources.ts'
+import { CLI_BINS, findTranscript, openBotChat, readAsked, readBots, readSubagents } from './sources.ts'
+import { sortSubs } from './subagents.ts'
+import type { Sub } from './subagents.ts'
 import type { BotRead, Exec } from './sources.ts'
 
 const DONE_FADE_MS = 10 * 60 * 1000 // D9: a done agent fades over 10 min, then is not drawn
@@ -22,6 +25,9 @@ const BOT_POLL_MIN_MS = 30 * 1000
 // A bot's chats are chat sessions; agent.status.changed is documented for terminal panes (orca-host index.d.ts:314), so an open panel
 // re-reads the bot folders' agents on this timer too (agents.list on those folders only, no CLI), and never shows a stale bot state.
 const BOT_STATE_MS = 15 * 1000
+// Subagents change no Orca state, so their folders are re-listed on this timer; a change posts a new snapshot.
+const SUBS_MS = 10 * 1000
+const SUBS_SESSION_MS = 6 * 60 * 60 * 1000 // a session done longer than this is not looked at (a background subagent outlives its parent's turn)
 
 type State = 'working' | 'blocked' | 'waiting' | 'done'
 type Outcome = 'success' | 'failure' | 'cancellation' | 'superseded' | 'interruption' | 'unconfirmed'
@@ -46,6 +52,7 @@ type OrbitAgent = {
   phase: string | null
   task: string | null
   outcome: Outcome | null
+  subs: Sub[] // its Claude Code subagents: running ones, and ones that just finished (src/subagents.ts)
 }
 type OrbitMoon = { id: string; name: string; branch: string | null; agents: OrbitAgent[] }
 type OrbitPlanet = { id: string; name: string; moons: OrbitMoon[]; live: boolean }
@@ -75,13 +82,15 @@ function phaseOf(title: string | null): string | null {
 
 let botTimer: ReturnType<typeof setInterval> | null = null
 let botStateTimer: ReturnType<typeof setInterval> | null = null
+let subsTimer: ReturnType<typeof setInterval> | null = null
 export function deactivate(): void {
+  if (subsTimer) clearInterval(subsTimer)
   if (botTimer) clearInterval(botTimer)
   if (botStateTimer) clearInterval(botStateTimer)
 }
 
 // Test seams. Orca calls activate(orca) with no second argument; a test passes a fake CLI runner (and where to look for the CLI).
-export type WorkerDeps = { botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number }
+export type WorkerDeps = { botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number; findTranscript?: (sessionId: string) => Promise<string | null>; subsMs?: number }
 
 export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   const dp: WorkerDeps = deps && typeof deps === 'object' ? deps : {}
@@ -94,6 +103,17 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   let building: Promise<OrbitSnapshot> | null = null
   let botWsIds: string[] = [] // the bot folder workspaces the last build saw (the bot state timer re-reads their agents)
+  // Each live session's subagents, by Orca's sessionId (what agent.resume takes, which is the transcript's own id).
+  const subCache = new Map<string, Sub[]>()
+  let subSessions: string[] = [] // the sessions the last build looked at
+  const findT = dp.findTranscript ?? findTranscript
+  const readSubsOf = async (id: string, now: number): Promise<Sub[]> => {
+    const path = await findT(id)
+    return path ? readSubagents(path, now) : []
+  }
+  const sessionsOf = (agents: RawAgent[], now: number): string[] =>
+    agents.filter((a) => a.sessionId && (a.state !== 'done' || now - a.stateStartedAt < SUBS_SESSION_MS)).map((a) => a.sessionId as string)
+  const subsOf = (id: string | null | undefined): Sub[] => (id ? (subCache.get(id) ?? []) : [])
 
   // The settings (storage key `config`, src/config.ts).
   let config: Config = {}
@@ -110,18 +130,36 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // minutes ago, to shoot the look while no bot is in it. Never set outside a screenshot.
   function padded(s0: OrbitSnapshot): OrbitSnapshot {
     const pb = config.previewBots
-    const s = pb ? { ...s0, bots: s0.bots.map((b) => (pb[b.name] ? { ...b, state: pb[b.name] as BotBody['state'], since: Date.now() - 4 * 60_000 } : b)) } : s0
+    let s = pb ? { ...s0, bots: s0.bots.map((b) => (pb[b.name] ? { ...b, state: pb[b.name] as BotBody['state'], since: Date.now() - 4 * 60_000 } : b)) } : s0
+    if (config.previewSubagents) s = previewSubs(s, config.previewSubagents.n, config.previewSubagents.bot)
     const n = Math.min(40, Math.floor(config.previewAgents ?? 0))
     if (n <= 0) return s
     const fake = (m: OrbitMoon): OrbitMoon => ({
       ...m,
-      agents: [...m.agents, ...Array.from({ length: n }, (_, i): OrbitAgent => ({ key: `preview-${m.id}-${i}`, workspaceId: m.id, terminalId: null, sessionId: null, agent: 'preview', state: 'working', since: Date.now(), title: null, phase: null, task: `preview agent ${i + 1}`, outcome: null }))]
+      agents: [...m.agents, ...Array.from({ length: n }, (_, i): OrbitAgent => ({ key: `preview-${m.id}-${i}`, workspaceId: m.id, terminalId: null, sessionId: null, agent: 'preview', state: 'working', since: Date.now(), title: null, phase: null, task: `preview agent ${i + 1}`, outcome: null, subs: [] }))]
     })
     return {
       ...s,
       inner: s.inner.map((m, i) => (i === 0 ? fake(m) : m)),
       planets: s.planets.map((p) => (p === s.planets.find((q) => q.moons.length > 0) ? { ...p, moons: p.moons.map((m, j) => (j === 0 ? fake(m) : m)) } : p))
     }
+  }
+  // Dev (previewSubagents { n, bot }): n working subagents and one finished one on the first drawn agent and on that bot (the first bot
+  // when bot is empty or not found), for a screenshot.
+  function previewSubs(s: OrbitSnapshot, n: number, botName: string): OrbitSnapshot {
+    const t = Date.now()
+    const fake = (who: string): Sub[] => [
+      ...Array.from({ length: n }, (_, i): Sub => ({ id: `preview-${who}-${i}`, label: `preview subagent ${i + 1}`, state: 'working', since: t - (i + 1) * 60_000, kind: 'subagent' })),
+      { id: `preview-${who}-done`, label: 'preview subagent (finished)', state: 'finished', since: t - 20_000, kind: 'subagent' }
+    ]
+    let done = false
+    const onAgent = (a: OrbitAgent): OrbitAgent => (done ? a : ((done = true), { ...a, subs: [...a.subs, ...fake(a.key)] }))
+    const moons = (ms: OrbitMoon[]): OrbitMoon[] => ms.map((m) => ({ ...m, agents: m.agents.map(onAgent) }))
+    const inner = moons(s.inner)
+    const planets = s.planets.map((p) => ({ ...p, moons: moons(p.moons) }))
+    const at = Math.max(0, s.bots.findIndex((b) => sameTitle(b.name, botName)))
+    const bots = s.bots.map((b, i) => (i === at ? { ...b, subs: [...b.subs, ...fake(b.id)] } : b))
+    return { ...s, inner, planets, bots }
   }
 
   // ---------------------------------------------------------------- Orca bots (the `bots` setting, off by default)
@@ -225,6 +263,27 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     orca.log(`bot chat open: ${r.ok ? 'opened' : 'failed'}`)
     return r as never
   })
+
+  // Subagents start and end with no Orca event: re-list the folders of the sessions the last build looked at, and rebuild on a change.
+  let subsBusy = false
+  async function pollSubs(): Promise<void> {
+    if (subsBusy || !subSessions.length) return
+    subsBusy = true
+    try {
+      const now = Date.now()
+      let changed = false
+      await mapLimit([...subSessions], async (id) => {
+        const next = await readSubsOf(id, now).catch(() => [] as Sub[])
+        if (JSON.stringify(next) !== JSON.stringify(subCache.get(id) ?? [])) changed = true
+        subCache.set(id, next)
+      })
+      if (changed) schedule()
+    } finally {
+      subsBusy = false
+    }
+  }
+  if (subsTimer) clearInterval(subsTimer)
+  subsTimer = setInterval(() => void pollSubs(), dp.subsMs ?? SUBS_MS)
 
   orca.panels.handle('orbit.config.set', async (input: any) => {
     await loadConfig()
@@ -330,6 +389,18 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       }
     })
 
+    // Subagents: the sessions not read yet are read now; the subs timer re-reads the rest.
+    subSessions = [...new Set([...workspaces, ...botWorkspaces].flatMap((w) => sessionsOf(agentCache.get(w.id) ?? [], now)))]
+    const keepSubs = new Set(subSessions)
+    for (const id of [...subCache.keys()]) if (!keepSubs.has(id)) subCache.delete(id)
+    await mapLimit(subSessions.filter((id) => !subCache.has(id)), async (id) => {
+      try {
+        subCache.set(id, await readSubsOf(id, now))
+      } catch {
+        subCache.set(id, [])
+      }
+    })
+
     const projectById = new Map(projects.map((p) => [p.id, p]))
     // The center (setting `center`): which project is the sun and which agent lights it. An agent-title center with no project named finds
     // its project from the agents just fetched (the first visible workspace where an agent has that title); until one runs nothing is the sun.
@@ -375,7 +446,9 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       raw.forEach((a, idx) => {
         // The sun's agent never fades out of the snapshot: one idle at its prompt is `done`, and dropping it would put the sun out.
         const lights = isSunProject && !!spec.title && sameTitle(a.title, spec.title) && !sunAgent
-        if (!lights && a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) return
+        // A background subagent goes on after its parent's turn: the parent stays drawn while one works, so it has something to orbit.
+        const working = subsOf(a.sessionId).some((x) => x.state === 'working')
+        if (!lights && !working && a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) return
         const o = a.sessionId ? outcomes[a.sessionId] : undefined
         const oa: OrbitAgent = {
           key: a.sessionId ?? `${w.id}:${a.terminalId ?? 'x'}:${idx}`,
@@ -388,7 +461,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
           title: a.title,
           phase: phaseOf(a.title),
           task: a.task?.title ?? null,
-          outcome: a.state === 'done' && o ? o.outcome : null
+          outcome: a.state === 'done' && o ? o.outcome : null,
+          subs: subsOf(a.sessionId)
         }
         if (lights) {
           sunAgent = oa
@@ -421,7 +495,13 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       botRows.set(k, rows)
     }
     const botLive = new Map<string, Live>([...botRows].map(([k, rows]) => [k, liveOf(rows)]))
-    const bots = config.bots === true ? withLive(botCache.items, botLive) : []
+    // A bot's subs: the workers it started (CLI poll) and the subagents of its chat sessions (its folder workspaces' agents).
+    const botSubs = new Map<string, Sub[]>()
+    for (const w of botWorkspaces) {
+      const k = botKey(w.name)
+      botSubs.set(k, [...(botSubs.get(k) ?? []), ...sessionsOf(agentCache.get(w.id) ?? [], now).flatMap((id) => subsOf(id))])
+    }
+    const bots = config.bots === true ? withLive(botCache.items, botLive).map((b) => ({ ...b, subs: sortSubs([...b.workers, ...(botSubs.get(botKey(b.name)) ?? [])]) })) : []
     needs += bots.filter((b) => b.state === 'needs-you').length
     // D7: every sidebar-visible project is a planet, busy or idle. Hidden projects were
     // dropped above; the sun's project and scratch runs are not planets (D18). An idle one is drawn small and dim, in the slot its name sorts to.

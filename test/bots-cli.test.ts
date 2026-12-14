@@ -37,6 +37,8 @@ let out = null
 if (a[0] === 'bot' && a[1] === 'list') out = read('list.json')
 else if (a[0] === 'bot' && a[1] === 'chats' && a[2] === 'open') out = read('open.json')
 else if (a[0] === 'bot' && a[1] === 'chats') out = read('chats-' + a[a.indexOf('--bot') + 1].replace(/\\W/g, '_') + '.json')
+else if (a[0] === 'bot' && a[1] === 'item' && a[2] === 'list') out = read('items-' + a[a.indexOf('--bot') + 1].replace(/\\W/g, '_') + '.json')
+else if (a[0] === 'orchestration' && a[1] === 'worker-list') out = read('workers.json')
 else if (a[0] === 'agent' && a[1] === 'read') out = read('read-' + a[2] + '.json')
 if (out === null) { process.stderr.write('no fixture'); process.exit(1) }
 process.stdout.write(out)
@@ -65,7 +67,10 @@ test('a working CLI: bodies come from the list and each bot\'s chats, and the na
   assert.deepEqual(calls[0], ['bot', 'list', '--json'])
   assert.ok(calls.some((c) => JSON.stringify(c) === JSON.stringify(['bot', 'chats', '--bot', 'Mail Watch', '--json'])))
   assert.ok(calls.some((c) => JSON.stringify(c) === JSON.stringify(['agent', 'read', 'home-1', '--limit', '6', '--json'])))
-  assert.equal(calls.length, 5) // list, two chats, and each bot's chat read once
+  assert.ok(calls.some((c) => JSON.stringify(c) === JSON.stringify(['bot', 'item', 'list', '--bot', 'Mail Watch', '--json'])))
+  assert.ok(calls.some((c) => JSON.stringify(c) === JSON.stringify(['orchestration', 'worker-list', '--terminal-state', 'active', '--limit', '100', '--json'])))
+  assert.equal(calls.length, 8) // list, the live workers once, two chats, each bot's open items (the workers it started) and each bot's chat read once
+  assert.deepEqual(r.bodies.map((b) => b.workers), [[], []]) // no items file: no workers, and the bodies still come
 })
 
 test('the CLI is missing: an empty ring and a reason, no throw (control: the same call with the CLI present draws bodies)', async () => {
@@ -130,7 +135,7 @@ test('a bot named like a flag is drawn but its chats are never asked for', async
   const r = await readBots({ now: NOW, bins: [f.bin] })
   assert.equal(r.bodies.length, 1)
   assert.equal(r.bodies[0].chat, null)
-  assert.deepEqual(f.calls(), [['bot', 'list', '--json']])
+  assert.deepEqual(f.calls().filter((c) => c[0] !== 'orchestration'), [['bot', 'list', '--json']]) // nothing names the bot (the live-worker list names none)
 })
 
 test('a timeout reported by the exec layer is an empty ring that says so', async () => {

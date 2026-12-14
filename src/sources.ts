@@ -1,8 +1,107 @@
-// The worker's one outside source: the orca CLI, for the optional bot ring.
+// The worker's outside sources: the orca CLI (the optional bot ring and each bot's workers) and the folder listing of a session's
+// subagents. Read-only: nothing here writes a file.
 import { execFile } from 'node:child_process'
+import { open, readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 import { botBodies, parseAsked, parseBotList, parseChats, parseDone } from './bots.ts'
 import type { BotBody, ChatFacts, RawBot } from './bots.ts'
+import { FINISHED_SHOW_MS, STALE_MS, liveDispatches, subsFromFiles, workersFromItems } from './subagents.ts'
+import type { Sub, SubFile } from './subagents.ts'
+
+
+export type FileStamp = { mtimeMs: number; size: number } | null
+export const stampOf = async (path: string): Promise<FileStamp> => {
+  try {
+    const s = await stat(path)
+    return { mtimeMs: s.mtimeMs, size: s.size }
+  } catch {
+    return null
+  }
+}
+
+// A session transcript is <projects root>/<project dir>/<sessionId>.jsonl. The project dir name is Claude Code's own encoding of
+// the folder, so find it by session id. Two roots hold transcripts: ~/.claude/projects and, for sessions Orca starts under a
+// profile, <Orca user data>/claude-profiles/<id>/home/projects. The newest hit wins.
+const found = new Map<string, string>()
+const missed = new Map<string, number>() // a session with no transcript (another agent kind, or not written yet) is looked for again after a minute
+const MISS_RETRY_MS = 60_000
+async function roots(): Promise<string[]> {
+  const out = [join(homedir(), '.claude', 'projects')]
+  const profiles = join(homedir(), 'Library', 'Application Support', 'orca', 'claude-profiles')
+  try {
+    for (const id of await readdir(profiles)) out.push(join(profiles, id, 'home', 'projects'))
+  } catch {
+    /* no Orca profiles on this machine */
+  }
+  return out
+}
+export async function findTranscript(sessionId: string): Promise<string | null> {
+  const hit = found.get(sessionId)
+  if (hit && (await stampOf(hit))) return hit
+  const miss = missed.get(sessionId)
+  if (miss && Date.now() - miss < MISS_RETRY_MS) return null
+  let best: { path: string; mtimeMs: number } | null = null
+  for (const root of await roots()) {
+    let dirs: string[] = []
+    try {
+      dirs = await readdir(root)
+    } catch {
+      continue
+    }
+    for (const d of dirs) {
+      const p = join(root, d, `${sessionId}.jsonl`)
+      const st = await stampOf(p)
+      if (st && (!best || st.mtimeMs > best.mtimeMs)) best = { path: p, mtimeMs: st.mtimeMs }
+    }
+  }
+  if (best) found.set(sessionId, best.path)
+  else missed.set(sessionId, Date.now())
+  return best ? best.path : null
+}
+
+/**
+ * The Claude Code subagents of the session whose transcript is `transcriptPath` (src/subagents.ts says what the files are). Reads the
+ * folder listing, a stat of each file, and only the small meta.json of a pair that could still be drawn; never a subagent's transcript.
+ */
+export async function readSubagents(transcriptPath: string, now: number): Promise<Sub[]> {
+  const dir = join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents')
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return [] // no subagent ever ran in this session
+  }
+  const files: SubFile[] = []
+  for (const n of names) {
+    const m = /^agent-([A-Za-z0-9_-]+)\.meta\.json$/.exec(n)
+    if (!m) continue
+    const id = m[1] as string
+    const ms = await stampOf(join(dir, n))
+    let js: { mtimeMs: number; birthtimeMs: number } | null = null
+    try {
+      js = await stat(join(dir, `agent-${id}.jsonl`))
+    } catch {
+      js = null
+    }
+    const newest = Math.max(ms?.mtimeMs ?? 0, js?.mtimeMs ?? 0)
+    if (now - newest > Math.max(STALE_MS, FINISHED_SHOW_MS)) continue // too old to draw either way: skip the read
+    let meta: string | null = null
+    try {
+      const fh = await open(join(dir, n), 'r')
+      try {
+        meta = await fh.readFile('utf8')
+      } finally {
+        await fh.close()
+      }
+    } catch {
+      meta = null
+    }
+    files.push({ id, meta, metaMtimeMs: ms?.mtimeMs ?? null, jsonlMtimeMs: js?.mtimeMs ?? null, jsonlBirthMs: js?.birthtimeMs ?? null })
+  }
+  return subsFromFiles(files, now)
+}
 
 // ---------------------------------------------------------------- Orca bots (the `bots` setting): the one place the worker runs a command
 // The `orca` CLI is an optional dependency. The plugin API has no bots call, so the worker asks the CLI the same two questions a
@@ -25,6 +124,16 @@ export const execCli: Exec = (file, args) =>
   })
 
 export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null }
+
+/** The Orca workers a bot started and has not finished with (src/subagents.ts workersFromItems). An unreadable list is none. */
+export async function readBotWorkers(bin: string, name: string, now: number, live: Set<string> | null, exec: Exec = execCli): Promise<Sub[]> {
+  if (name.startsWith('-')) return []
+  return workersFromItems((await exec(bin, ['bot', 'item', 'list', '--bot', name, '--json'])).stdout, now, live)
+}
+/** The live Orca workers' dispatch ids, asked once per poll; null when the list cannot be read. */
+export async function readLiveDispatches(bin: string, exec: Exec = execCli): Promise<Set<string> | null> {
+  return liveDispatches((await exec(bin, ['orchestration', 'worker-list', '--terminal-state', 'active', '--limit', '100', '--json'])).stdout)
+}
 
 /** Does this chat's last turn end asking the person something (bots.ts parseAsked)? An unreadable chat is not a question. */
 export async function readAsked(bin: string, chat: string, exec: Exec = execCli): Promise<boolean> {
@@ -50,6 +159,7 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
   if (!parsed.ok) return { bodies: [], unreachable: 0, error: list.code === 0 ? parsed.error : `orca bot list failed (${list.code}): ${parsed.error}`, bin }
   const { bots, unreachable } = parsed.value
   const facts = new Map<string, ChatFacts>()
+  const live = bots.length ? await readLiveDispatches(bin, exec) : null
   let next = 0
   const run = async (): Promise<void> => {
     while (next < bots.length) {
@@ -60,8 +170,9 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
       if (!f.ok) continue
       // Did its last turn end asking the person something (bots.ts parseAsked)? Read from the chat a click opens.
       const chat = f.value.chat
-      if (chat && !chat.startsWith('-')) facts.set(b.id, { ...f.value, asked: await readAsked(bin as string, chat, exec) })
-      else facts.set(b.id, f.value)
+      const workers = await readBotWorkers(bin as string, b.name, opts.now ?? Date.now(), live, exec)
+      if (chat && !chat.startsWith('-')) facts.set(b.id, { ...f.value, workers, asked: await readAsked(bin as string, chat, exec) })
+      else facts.set(b.id, { ...f.value, workers })
     }
   }
   await Promise.all(Array.from({ length: Math.min(CHATS_CONCURRENCY, bots.length) }, run))

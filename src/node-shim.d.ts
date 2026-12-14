@@ -1,6 +1,6 @@
 // The worker runs in Node (trusted-worker); the Orca typings carry no @types/node, so this declares only what sources.ts calls.
 declare module 'node:fs/promises' {
-  export function stat(path: string): Promise<{ mtimeMs: number; size: number }>
+  export function stat(path: string): Promise<{ mtimeMs: number; birthtimeMs: number; size: number }>
   export function readdir(path: string): Promise<string[]>
   export function open(path: string, flags: string): Promise<{
     stat(): Promise<{ size: number }>

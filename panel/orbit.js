@@ -78,6 +78,12 @@ const { hash, rng } = OrbitLook // seeded hash and generator, shared with look.j
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const isNeed = (a) => a && (a.state === 'blocked' || a.state === 'waiting')
 const BOT_STATE = { 'needs-you': 'needs you', working: 'working', idle: 'idle', paused: 'paused' }
+// Subagents (src/subagents.ts): the Claude Code subagents a session started and the Orca workers a bot started. Each is a tiny moon
+// on a faint ring round the dot or bot that started it: a working one is a bright speck that goes round, a finished one turns green and
+// fades over SUB_FADE_MS, then the worker stops sending it. The card of the parent lists them by description.
+const SUB_T = 24 // seconds a lap (the fastest thing in the sky, so it reads as busy; a still sky leaves them where they are)
+const SUB_FADE_MS = 90 * 1000 // src/subagents.ts FINISHED_SHOW_MS
+const SUB_MAX_DRAWN = 8 // more than this draws 8 and the card says how many
 
 // ---------------------------------------------------------------- colour
 
@@ -774,6 +780,39 @@ function render(t) {
     g.fillStyle = rgba(COL.fg1, 0.82 * la)
     g.fillText(b.label, b.lx, b.ly)
   }
+  // a parent's subagents: tiny moons on a faint ring of radius r px round x, y (see SUB_T)
+  const drawSubs = (x, y, r, subs, al, seed) => {
+    if (!subs || !subs.length) return
+    const list = subs.slice(0, SUB_MAX_DRAWN)
+    const n = list.length
+    g.strokeStyle = rgba(COL.fg1, 0.4 * al) // a dashed ring: reads on the night sky and on the sun's bloom alike
+    g.lineWidth = 1
+    g.setLineDash([2, 3])
+    g.beginPath()
+    g.arc(x, y, r, 0, TAU)
+    g.stroke()
+    g.setLineDash([])
+    const spin = still ? 0 : (TAU * S.t) / SUB_T
+    list.forEach((sub, i) => {
+      const ang = spin + seed + (i / n) * TAU
+      const px = x + Math.cos(ang) * r
+      const py = y + Math.sin(ang) * r
+      const done = sub.state === 'finished'
+      const fa = done ? Math.max(0, 1 - (now - sub.since) / SUB_FADE_MS) : 1
+      if (fa <= 0) return
+      const col = done ? COL.grn : sub.kind === 'worker' ? COL.lilac : COL.cyan
+      g.globalCompositeOperation = 'lighter'
+      putGlow(glow(8, col, 0.8), px, py, 1, (done ? 0.45 : 0.75 + (still ? 0 : 0.2 * pulse)) * al * fa)
+      g.globalCompositeOperation = 'source-over'
+      g.fillStyle = rgba(mixc(col, [255, 255, 255], done ? 0.3 : 0.6), al * fa)
+      g.strokeStyle = rgba([8, 12, 32], 0.85 * al * fa) // a dark rim, so a speck never melts into a bright glow behind it
+      g.lineWidth = 1.2
+      g.beginPath()
+      g.arc(px, py, done ? 2 : 2.6, 0, TAU)
+      g.fill()
+      g.stroke()
+    })
+  }
   // agents: small lit orbs; amber ones hang an aurora curtain; a finishing one throws a shooting star
   const drawMoonlet = (b) => {
     const a = b.agent
@@ -800,22 +839,29 @@ function render(t) {
     g.fill()
     if (!still && a.state === 'done' && now - a.since < SHOT_MS) shootingStar(b, x, y, (now - a.since) / SHOT_MS, sx0, sy0)
     else if (a.state !== 'done') S.shots.delete(b.agent.key)
+    drawSubs(x, y, Math.max(2.2, rpx(b.size)) + 5, a.subs, opacityOf(b, now) * dimmed(b), (hash(b.id) % 100) / 16)
   }
   // an Orca bot: a station (several chats) or a satellite (one chat), lit from the middle like the planets (bots.js)
   const drawBotBody = (b) => {
     const x = scrX(b.x)
     const y = scrY(b.y)
     OrbitBots.drawBot(g, { x, y, u: sxOf(), kind: b.bot.kind, state: b.bot.state, chats: b.bot.chats, alpha: dimmed(b), pulse, t: S.t, still, light: Math.atan2(sy0 - y, sx0 - x), make: makeCanvas, dpr: S.dpr })
+    drawSubs(x, y, Math.max(10, rpx(b.size) * 1.25), b.bot.subs, dimmed(b), (hash(b.id) % 100) / 16)
   }
   // A working or needs-you bot carries a label under it, in its colour: name, state and how long ("Scout · working 4m"). Drawn over
   // every body, so nothing hides it, at any view angle. Idle and paused bots have none (the card names them).
   const drawBotLabel = (b) => {
-    const st = b.bot.state
-    if (st !== 'working' && st !== 'needs-you') return
+    const nSub = (b.bot.subs || []).filter((x) => x.state === 'working').length
+    const busy = b.bot.state === 'working' || b.bot.state === 'needs-you'
+    if (!busy && !nSub) return
+    // an idle bot whose workers or subagents still run is labelled in the working colour: its turn is over, its work is not
+    const st = busy ? b.bot.state : 'working'
     const need = st === 'needs-you'
     const col = OrbitBots.BEAM[st]
     const al = dimmed(b)
-    const txt = (b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name) + ' · ' + (need ? 'needs you' : 'working') + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '')
+    const subTxt = nSub + (nSub === 1 ? ' subagent' : ' subagents')
+    const head = b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name
+    const txt = busy ? head + ' · ' + (need ? 'needs you' : 'working') + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : head + ' · ' + subTxt + ' working'
     g.font = '600 ' + FONT_BOT + 'px ' + SANS
     const tw = g.measureText(txt).width
     const x = clamp(scrX(b.x), tw / 2 + 10, W - tw / 2 - 10)
@@ -869,6 +915,7 @@ function render(t) {
     g.drawImage(core, sx0 - sr, sy0 - sr, sr * 2, sr * 2)
     g.globalAlpha = 1
     if (isNeed(sun.agent)) amber(sx0, sy0 - sr * 0.4, u * 1.2, t, pulse, still)
+    if (sun.agent) drawSubs(sx0, sy0, sr * 1.35 + 6, sun.agent.subs, sa, 0)
   }
 
   if (!tilted) {
@@ -1041,6 +1088,12 @@ function storyOf(a, b) {
 
 function cardHtml(b) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  // its subagents (and a bot's workers), one line each: description, then working with its time, or finished
+  const subsHtml = (subs) => {
+    if (!subs || !subs.length) return ''
+    const li = subs.map((x) => '<li class="' + (x.state === 'finished' ? 'fin' : 'run') + '"><span class="d">' + esc(x.label) + '</span> <span class="w">' + (x.kind === 'worker' ? 'worker · ' : '') + (x.state === 'finished' ? 'finished' : 'working <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>') + '</span></li>')
+    return '<ul class="subs">' + li.join('') + '</ul>'
+  }
   const row = (k, v) => (v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : '')
   if (b.kind === 'sun' || b.kind === 'moonlet') {
     const a = b.agent
@@ -1054,7 +1107,7 @@ function cardHtml(b) {
     if (story && !title.includes(story.split(' ')[0])) title = title + ' · ' + story
     let state = '<b>' + st + '</b> · <span data-clock="' + a.since + '">' + fmtClock(a.since) + '</span>'
     if (a.state === 'done') state = '<b>' + (a.outcome ? OUTCOME[a.outcome] : 'done') + '</b> · ' + '<span data-clock="' + a.since + '">' + fmtClock(a.since) + '</span> ago'
-    return '<h3>' + esc(title) + '</h3><div class="st ' + (need ? 'need' : a.state) + '">' + state + '</div><dl>' + row('ticket', story) + row('agent', a.agent) + row('phase', a.phase) + row('worktree', b.worktree) + row('branch', b.branch) + row('project', b.project) + '</dl>' + (b.pinNote ? '<div class="note">' + esc(b.pinNote) + '</div>' : '')
+    return '<h3>' + esc(title) + '</h3><div class="st ' + (need ? 'need' : a.state) + '">' + state + '</div><dl>' + row('ticket', story) + row('agent', a.agent) + row('phase', a.phase) + row('worktree', b.worktree) + row('branch', b.branch) + row('project', b.project) + '</dl>' + subsHtml(a.subs) + (b.pinNote ? '<div class="note">' + esc(b.pinNote) + '</div>' : '')
   }
   if (b.kind === 'bot') {
     const x = b.bot
@@ -1063,7 +1116,7 @@ function cardHtml(b) {
     else if (x.state !== 'paused') st += x.lastActivityAt ? ' · last message <span data-clock="' + x.lastActivityAt + '">' + fmtClock(x.lastActivityAt) + '</span> ago' : ' · no chat activity yet'
     const n = x.chats
     const note = b.pinNote ? b.pinNote : x.chat ? 'Click to open its chat.' : 'No open chat to show.'
-    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + x.state + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl><div class="note">' + esc(note) + '</div>'
+    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + x.state + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl>' + subsHtml(x.subs) + '<div class="note">' + esc(note) + '</div>'
   }
   if (b.kind === 'ring') {
     const n = b.agents

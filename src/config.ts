@@ -13,6 +13,7 @@ export type Config = {
   scenery?: false // false = the extra scenery is off; absent = on (the default)
   previewAgents?: number // dev: pad with n fake agents to look at growth
   previewBots?: Record<string, 'working' | 'needs-you'> // dev: show these bots (by name) in this state, for a screenshot; never set otherwise
+  previewSubagents?: { n: number; bot: string } // dev: n fake working subagents and one finished one on the first agent and on that bot (by name; empty: the first), for a screenshot
 }
 
 export const VIEW_ANGLE_MAX = 65 // degrees; panel/tilt.js MAX_DEG is the same number (tested)
@@ -54,6 +55,11 @@ export function mergeConfig(cur: Config, input: unknown): Config {
   if ('sunRoots' in i) next.sunRoots = roots(i.sunRoots)
   if ('centerLabel' in i) next.centerLabel = text(i.centerLabel)
   if ('previewAgents' in i) next.previewAgents = Number(i.previewAgents) > 0 ? Number(i.previewAgents) : undefined
+  if ('previewSubagents' in i) {
+    const ps = i.previewSubagents && typeof i.previewSubagents === 'object' ? (i.previewSubagents as Record<string, unknown>) : { n: i.previewSubagents }
+    const n = Math.min(6, Math.floor(Number(ps.n)))
+    next.previewSubagents = n > 0 ? { n, bot: typeof ps.bot === 'string' ? ps.bot : '' } : undefined
+  }
   if ('previewBots' in i) {
     const pb = i.previewBots && typeof i.previewBots === 'object' && !Array.isArray(i.previewBots) ? (i.previewBots as Record<string, unknown>) : {}
     const keep = Object.entries(pb).filter(([, v]) => v === 'working' || v === 'needs-you') as Array<[string, 'working' | 'needs-you']>
