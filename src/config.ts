@@ -12,8 +12,18 @@ export type Config = {
   tilt?: number // the view angle in whole degrees, 1..VIEW_ANGLE_MAX: the solar system tipped toward the viewer; absent = 0, top-down
   scenery?: false // false = the extra scenery is off; absent = on (the default)
   previewAgents?: number // dev: pad with n fake agents to look at growth
-  previewBots?: Record<string, 'working' | 'needs-you'> // dev: show these bots (by name) in this state, for a screenshot; never set otherwise
+  previewBots?: Record<string, PreviewBot> // dev: show these bots (by name) in this state, for a screenshot; never set otherwise
   previewSubagents?: { n: number; bot: string } // dev: n fake working subagents and one finished one on the first agent and on that bot (by name; empty: the first), for a screenshot
+}
+
+// A previewBots entry: a state, or a state with n fake astronaut workers (1-4) in a project (by name; empty: the first busy planet).
+export type PreviewBot = 'working' | 'needs-you' | { state: 'working' | 'needs-you' | 'idle'; workers: number; project: string }
+const previewBot = (v: unknown): PreviewBot | null => {
+  if (v === 'working' || v === 'needs-you') return v
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  if (!o || !(o.state === 'working' || o.state === 'needs-you' || o.state === 'idle')) return null
+  const n = Math.floor(Number(o.workers))
+  return { state: o.state, workers: Number.isFinite(n) ? Math.max(0, Math.min(4, n)) : 0, project: typeof o.project === 'string' ? o.project.trim() : '' }
 }
 
 export const VIEW_ANGLE_MAX = 65 // degrees; panel/tilt.js MAX_DEG is the same number (tested)
@@ -62,7 +72,7 @@ export function mergeConfig(cur: Config, input: unknown): Config {
   }
   if ('previewBots' in i) {
     const pb = i.previewBots && typeof i.previewBots === 'object' && !Array.isArray(i.previewBots) ? (i.previewBots as Record<string, unknown>) : {}
-    const keep = Object.entries(pb).filter(([, v]) => v === 'working' || v === 'needs-you') as Array<[string, 'working' | 'needs-you']>
+    const keep = Object.entries(pb).map(([k, v]) => [k, previewBot(v)] as const).filter((e): e is [string, PreviewBot] => e[1] !== null)
     next.previewBots = keep.length ? Object.fromEntries(keep) : undefined
   }
   if ('center' in i) {

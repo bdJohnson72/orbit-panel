@@ -47,6 +47,37 @@ export type BotBody = {
   chat: string | null
   workers: Sub[] // Orca workers it started that are running or just ended (from the CLI poll)
   subs: Sub[] // what the sky draws round it: those workers and the Claude Code subagents of its chat sessions (set on each build)
+  astronauts?: Astronaut[] // its workers joined to the project they work in (astronautsOf, set on each build); the sky draws each once, there
+}
+
+// ---------------------------------------------------------------- astronauts (Designer round 3 C, 2026-12-16)
+// A worker a bot started is an astronaut on a tether out of the bot, floating by the planet of the project its worktree is in. The join:
+// the worker's dispatch id -> its workspace (worker-list's "<repo id>::<path>", Sub.workspace) -> the workspace.list row with that id or
+// path -> where the sky draws that workspace (a planet, the sun, or nowhere) and the agents Orca lists in it (their state, and the
+// terminal a click focuses). A worker with no workspace, or one in a workspace the sky does not draw, is no astronaut: it stays a moon.
+export type AstroState = 'working' | 'needs-you' | 'done'
+export type Astronaut = { id: string; label: string; state: AstroState; since: number; workspaceId: string; planet: string; project: string; terminalId: string | null }
+/** One workspace as the build placed it: planet is the panel body id ('p:<id>', or 'sun'), null when it is not drawn. */
+export type WsHome = { id: string; path: string; planet: string | null; project: string; agents: { state: string; terminalId: string | null }[] }
+
+const pathOf = (ws: string): string => {
+  const i = ws.indexOf('::')
+  return i >= 0 ? ws.slice(i + 2) : ws
+}
+/** A bot's workers as astronauts, in the order of its subs (working first). needs-you when an agent in the worktree is blocked or waiting. */
+export function astronautsOf(subs: Sub[], homes: WsHome[]): Astronaut[] {
+  const out: Astronaut[] = []
+  for (const x of subs) {
+    if (x.kind !== 'worker' || !x.workspace) continue
+    const path = pathOf(x.workspace)
+    const h = homes.find((w) => w.id === x.workspace) ?? homes.find((w) => !!path && w.path === path)
+    if (!h || !h.planet) continue
+    const need = h.agents.find((a) => a.state === 'blocked' || a.state === 'waiting')
+    const state: AstroState = x.state === 'finished' ? 'done' : need ? 'needs-you' : 'working'
+    const terminalId = (need ?? h.agents.find((a) => a.terminalId))?.terminalId ?? null
+    out.push({ id: x.id, label: x.label, state, since: x.since, workspaceId: h.id, planet: h.planet, project: h.project, terminalId })
+  }
+  return out
 }
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 

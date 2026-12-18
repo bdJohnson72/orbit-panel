@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const PANEL = fileURLToPath(new URL('../../panel/', import.meta.url))
-const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'orbit.js']
+const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'orbit.js']
 
 export type Call = [string, ...unknown[]]
 export type Panel = {
@@ -16,6 +16,8 @@ export type Panel = {
   frame: (t: number) => void
   snap: (s: unknown) => Promise<void>
   posted: Array<[string, unknown]>
+  /** Runs the setTimeout callbacks the panel queued (none run on their own), the way a hidden page still runs timers. */
+  timers: () => number
 }
 
 const round = (v: unknown): unknown => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v)
@@ -93,7 +95,8 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
 }
 
 /** Loads the panel at w x h CSS px with motion full (or reduced), held at clock `now` (ms). `scripts` overrides file text (a mutation). */
-export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolean; now?: number; mutate?: (name: string, src: string) => string } = {}): Promise<Panel> {
+// hidden: the page never runs a ResizeObserver callback (as a hidden window does), so the harness does not call resize() for it.
+export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolean; now?: number; hidden?: boolean; mutate?: (name: string, src: string) => string } = {}): Promise<Panel> {
   const W = opts.w ?? 360
   const H = opts.h ?? 640
   const log: Call[] = []
@@ -104,6 +107,7 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     return els.get(id)
   }
   let clockMs = opts.now ?? 1_000_000
+  const pending: Array<() => void> = []
   const handlers: Record<string, (m: unknown) => void> = {}
   let snapshot: unknown = null
   const sandbox: any = {
@@ -139,7 +143,7 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
     setInterval: () => 0,
-    setTimeout: () => 0,
+    setTimeout: (f: () => void) => (pending.push(f), pending.length),
     clearTimeout() {},
     matchMedia: () => ({ matches: !!opts.reduced, addEventListener() {} }),
     ResizeObserver: class {
@@ -175,12 +179,17 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
   }
   await settle()
-  run('resize()')
+  if (!opts.hidden) run('resize()')
   return {
     ctx,
     log,
     posted,
     run,
+    timers() {
+      const list = pending.splice(0)
+      for (const f of list) f()
+      return list.length
+    },
     frame(t: number) {
       // one full frame at virtual clock t (seconds), with the camera already at rest
       clockMs = (opts.now ?? 1_000_000) + t * 1000

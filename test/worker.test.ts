@@ -38,6 +38,7 @@ function boot(initialConfig: Record<string, unknown> = {}, extraAgents: Record<s
   const posts: Array<[string, any]> = []
   const logs: string[] = []
   const fetched: string[] = [] // workspace ids agents.list was asked for
+  const opened: string[] = [] // workspace ids workspace.open was asked for
   const orca: any = {
     log: (m: string) => void logs.push(m),
     storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, v) },
@@ -48,6 +49,7 @@ function boot(initialConfig: Record<string, unknown> = {}, extraAgents: Record<s
         if (m === 'agents.list') fetched.push(p.workspaceId)
         if (m === 'agents.list') return { agents: [...(agentsBy[p.workspaceId] ?? []), ...(extraAgents[p.workspaceId] ?? [])] }
         if (m === 'terminal.focus') return { focused: true }
+        if (m === 'workspace.open') return (opened.push(p.workspaceId), { opened: true })
         throw new Error(`unexpected host call ${m}`)
       }
     },
@@ -55,7 +57,7 @@ function boot(initialConfig: Record<string, unknown> = {}, extraAgents: Record<s
     panels: { handle: (n: string, h: Handler) => void handlers.set(n, h), post: (n: string, d: unknown) => void posts.push([n, d]) }
   }
   activate(orca, deps)
-  return { call: (n: string, i: unknown = {}) => (handlers.get(n) as Handler)(i), store, posts, handlers, logs, fetched }
+  return { call: (n: string, i: unknown = {}) => (handlers.get(n) as Handler)(i), store, posts, handlers, logs, fetched, opened }
 }
 
 test('default config: nothing in the middle, every visible project is a planet (the Orca-hidden one is not)', async () => {
@@ -172,6 +174,24 @@ test('reload and the other handlers the panel calls run without throwing', async
   assert.equal((await o.call('orbit.motion.set', { motion: 'reduced' })).motion, 'reduced')
   assert.deepEqual(await o.call('orbit.settings.set', { open: true }), { ok: true })
   assert.equal((await o.call('orbit.focus', { terminalId: 't-1' })).focused, true)
+  assert.deepEqual((await o.call('orbit.hover.set', { hold: { name: 'Lead', x: 'rail', y: 300, junk: 1 } })).hold, { name: 'Lead', x: 'rail', y: 300 })
+  const held = o.store.get('hover')
+  assert.deepEqual(JSON.parse(JSON.stringify(held)), held) // Orca's storage refuses undefined fields; the stub would not
+  assert.equal((await o.call('orbit.hover.get')).hold.name, 'Lead')
+  assert.deepEqual(await o.call('orbit.hover.set', { hold: null }), { hold: null })
+  assert.equal((await o.call('orbit.hover.get')).hold, null)
+})
+
+// A bot's chat worker has no terminal to focus; a click on its rail row shows its workspace, where its chat tab is (rail-reveal.test.ts).
+test('orbit.reveal shows a workspace Orca lists, and refuses one it does not, without opening anything', async () => {
+  const o = boot()
+  assert.deepEqual(await o.call('orbit.reveal', { workspaceId: 'w-shop' }), { opened: true })
+  assert.deepEqual(o.opened, ['w-shop'])
+  const r = await o.call('orbit.reveal', { workspaceId: 'w-gone' })
+  assert.equal(r.opened, false)
+  assert.match(r.message, /no longer/i)
+  assert.equal((await o.call('orbit.reveal', {})).opened, false)
+  assert.deepEqual(o.opened, ['w-shop'])
 })
 
 // ---- Orca bots: a fake CLI runner stands in for `orca`; no test here ever runs the real one.
@@ -530,4 +550,43 @@ test('previewSubagents (dev): n working and one finished fake subagent on the fi
   assert.deepEqual(withSubs[0].subs.map((x: any) => x.state), ['working', 'working', 'finished'])
   await o.call('orbit.config.set', { previewSubagents: 0 })
   assert.equal(allAgents(await o.call('orbit.snapshot', { full: true })).filter((a: any) => a.subs.length).length, 0)
+})
+
+// ---- Astronauts (bot-forward layout): a bot's live worker is joined, through worker-list's workspace, to the project its worktree is in.
+const astroItems = JSON.stringify({ ok: true, result: { items: [{ number: 4, links: [{ kind: 'dispatch', ref: 'ctx_a1', title: 'fix the checkout form', startedAt: Date.now() - 90_000, settledAt: null, state: 'running' }] }] } })
+const astroCli = (workspace: string) => {
+  const cli = fakeCli({ items: astroItems, workers: JSON.stringify({ ok: true, result: { workers: [{ dispatchId: 'ctx_a1', liveness: 'live', workspace }] } }) })
+  const only = cli.deps.botExec!
+  cli.deps.botExec = (f, a) => (a[1] === 'item' && a[4] !== 'Mail Watch' ? Promise.resolve({ code: 0, stdout: '{"ok":true,"result":{"items":[]}}' }) : only(f, a))
+  return cli
+}
+test('astronauts: a bot\'s live worker in the Shop worktree is an astronaut by Shop, needs-you while its agent is blocked, with that terminal; the path is not posted', async () => {
+  const cli = astroCli(`repo-1::${HOME}/trees/shop/feature-x`)
+  const o = boot({ bots: true }, {}, cli.deps)
+  await o.call('orbit.bots.get')
+  const s = await o.call('orbit.snapshot', { full: true })
+  const mw = s.bots.find((b: any) => b.name === 'Mail Watch')
+  assert.deepEqual(mw.astronauts.map((a: any) => [a.id, a.label, a.planet, a.project, a.workspaceId, a.state, a.terminalId]), [['ctx_a1', 'fix the checkout form', 'p:shop', 'Shop', 'w-shop', 'needs-you', 't-1']])
+  assert.ok(!JSON.stringify(s.bots).includes('trees/shop'), 'the worktree path stays in the worker')
+  assert.ok(mw.subs.some((x: any) => x.id === 'ctx_a1' && !('workspace' in x)))
+})
+test('astronauts, control: a worker whose workspace matches no visible workspace is no astronaut (it stays a moon)', async () => {
+  const cli = astroCli(`repo-1::${HOME}/trees/elsewhere`)
+  const o = boot({ bots: true }, {}, cli.deps)
+  await o.call('orbit.bots.get')
+  const s = await o.call('orbit.snapshot', { full: true })
+  const mw = s.bots.find((b: any) => b.name === 'Mail Watch')
+  assert.deepEqual(mw.astronauts, [])
+  assert.ok(mw.subs.some((x: any) => x.id === 'ctx_a1'))
+})
+test('previewBots (dev): { state, workers, project } gives that bot n fake working astronauts by that project, only while set', async () => {
+  const o = boot({ bots: true, previewBots: { 'Mail Watch': { state: 'working', workers: 2, project: 'Hub' } } }, {}, fakeCli().deps)
+  await o.call('orbit.bots.get')
+  const s = await o.call('orbit.snapshot', { full: true })
+  const mw = s.bots.find((b: any) => b.name === 'Mail Watch')
+  assert.equal(mw.state, 'working')
+  assert.deepEqual(mw.astronauts.map((a: any) => [a.planet, a.state]), [['p:hub', 'working'], ['p:hub', 'working']])
+  await o.call('orbit.config.set', { previewBots: {} })
+  const t = await o.call('orbit.snapshot', { full: true })
+  assert.deepEqual(t.bots.find((b: any) => b.name === 'Mail Watch').astronauts, [])
 })

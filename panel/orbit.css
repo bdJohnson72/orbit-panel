@@ -59,17 +59,17 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .card { position: absolute; z-index: 5; font-size: 15px; min-width: 200px; max-width: 290px; background: var(--bg-2); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-card); padding: 10px 12px; pointer-events: none; }
 .card.pinned { pointer-events: auto; }
 .card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: var(--fg-1); line-height: 1.3; overflow-wrap: anywhere; }
-.card .st { display: flex; align-items: center; gap: 6px; color: var(--fg-2); margin-bottom: 6px; }
+.card .st { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg-2); margin-bottom: 6px; }
 .card .st b { font-weight: 500; }
 .card .st.need b { color: var(--hot); } .card .st.working b { color: var(--accent); } .card .st.done b { color: var(--done); }
 .card .st.bot-working b { color: #d6c4ff; } .card .st.bot-needs-you b { color: #ff485c; } .card .st.bot-idle b { color: var(--fg-2); } .card .st.bot-paused b { color: var(--fg-3); }
 .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
 .card dt { color: var(--fg-3); } .card dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; font-family: var(--mono); font-size: 14px; }
-.card ul.subs { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid rgba(150, 164, 189, 0.18); display: grid; gap: 3px; }
-.card ul.subs li { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
-.card ul.subs li .d { color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card ul.subs li .w { color: var(--accent); white-space: nowrap; } .card ul.subs li.fin .w { color: var(--done); } .card ul.subs li.fin .d { color: var(--fg-3); }
-.card .note { margin-top: 6px; color: var(--fg-3); font-size: 13px; }
+.card ul.subs { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid rgba(150, 164, 189, 0.18); display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.card ul.subs li { display: flex; min-width: 0; justify-content: space-between; gap: 10px; font-size: 13px; }
+.card ul.subs li .d { flex: 1; min-width: 0; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card ul.subs li .w { flex: none; color: var(--accent); white-space: nowrap; } .card ul.subs li.fin .w { color: var(--done); } .card ul.subs li.fin .d { color: var(--fg-3); }
+.card .note { margin-top: 6px; color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
 
 /* ---- The sheet the settings view opens in (class tray). Same card material as the hover card (bg-2, line-1, radius 12, shadow-card). ---- */
 .tray { position: absolute; z-index: 8; left: 8px; right: 8px; top: 38px; max-height: calc(100% - 46px); display: flex; flex-direction: column; background: rgba(10, 14, 24, 0.97); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; animation: tray-in 160ms ease-out; }
@@ -118,3 +118,34 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .set-group .set-check { padding-left: 4px; }
 .gear[hidden], .settings[hidden] { display: none; }
 .set-range { width: 100%; min-height: 30px; margin: 2px 0; accent-color: var(--accent); }
+
+/* ---- Concept 3 (2026-12-18): the "Out working" rail. Docked on the right of a big panel (orbit.js sets its width); in the sidebar it
+   opens over the sky from the header's toggle. One card per busy project, one row per worker, each row placed by rail.js layout(). ---- */
+.rail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: rgba(9, 12, 28, 0.66); border-left: 1px solid rgba(190, 200, 240, 0.14); padding: 14px 14px 10px; }
+.rail.over { background: rgba(9, 12, 28, 0.94); box-shadow: var(--shadow-card); border-radius: 12px 0 0 12px; }
+.rail[hidden] { display: none; }
+.rail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 4px 12px; }
+.rail-title { color: var(--fg-1); font-size: 17px; font-weight: 600; }
+.rail-sum { color: var(--fg-2); font-size: 14px; white-space: nowrap; }
+.rail-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.rail-in { position: relative; }
+.rail-card { position: absolute; left: 0; right: 0; background: rgba(18, 22, 44, 0.85); border: 1px solid rgba(190, 200, 240, 0.16); border-radius: 12px; }
+.rail-card .planet-thumb { position: absolute; left: 14px; top: 14px; width: 52px; height: 52px; }
+.rail-card h4 { position: absolute; left: 80px; right: 14px; top: 16px; margin: 0; color: var(--fg-1); font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-card .from { position: absolute; left: 80px; right: 14px; top: 42px; color: var(--fg-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-row { position: absolute; left: 6px; right: 6px; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-1); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.rail-row:hover, .rail-row:focus-visible { background: rgba(127, 220, 255, 0.08); outline: none; }
+.rail-row canvas { flex: none; width: 26px; height: 30px; }
+.rail-row .task { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-row .state { flex: none; font-size: 13px; color: var(--accent); }
+.rail-row.needs-you .state { color: var(--hot); } .rail-row.done .state { color: var(--done); } .rail-row.done .task { color: var(--fg-3); }
+.rail-empty { color: var(--fg-3); font-size: 14px; padding: 6px 4px; margin: 0; }
+.rail-note { color: var(--fg-3); font-size: 13px; margin: 10px 4px 0; }
+.rail-btn { background: transparent; color: #d6c4ff; border: 1px solid rgba(190, 168, 250, 0.45); border-radius: 999px; font: inherit; font-size: 13px; padding: 2px 9px; cursor: pointer; white-space: nowrap; }
+.rail-btn:hover, .rail-btn[aria-expanded="true"] { background: rgba(190, 168, 250, 0.12); }
+.rail-btn[hidden] { display: none; }
+.moon-key { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px dashed rgba(233, 238, 248, 0.6); margin-right: 5px; vertical-align: -1px; position: relative; }
+.moon-key::after { content: ""; position: absolute; right: -2px; top: -2px; width: 3px; height: 3px; border-radius: 50%; background: #eef3ff; }
+.cable-key { display: inline-flex; align-items: center; margin-right: 6px; vertical-align: -2px; font-style: normal; }
+.cable-key::before { content: ""; width: 14px; height: 2px; background: rgba(214, 200, 255, 0.85); }
+.cable-key b { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid rgba(127, 220, 255, 0.9); color: #dff7ff; font-size: 10px; font-weight: 600; }

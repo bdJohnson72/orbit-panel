@@ -25,7 +25,9 @@ export const WORKER_MAX_MS = 6 * 60 * 60 * 1000 // with no worker list to check,
 const LABEL_MAX = 80
 
 export type SubState = 'working' | 'finished'
-export type Sub = { id: string; label: string; state: SubState; since: number; kind: 'subagent' | 'worker' }
+// workspace: a worker's Orca workspace as `orca orchestration worker-list` names it ("<repo id>::<worktree path>"), when known. Only the
+// worker reads it (to join the worker to its project for the astronaut, bots.ts astronautsOf); it is taken off before a snapshot is posted.
+export type Sub = { id: string; label: string; state: SubState; since: number; kind: 'subagent' | 'worker'; workspace?: string }
 /** One agent-<id> pair in a subagents folder, as stat and a read of the small meta file saw it. */
 export type SubFile = { id: string; meta: string | null; metaMtimeMs: number | null; jsonlMtimeMs: number | null; jsonlBirthMs: number | null }
 
@@ -70,11 +72,29 @@ export function liveDispatches(stdout: string): Set<string> | null {
   return new Set(ws.map(obj).filter((w) => w && w.liveness === 'live' && str(w.dispatchId)).map((w) => str((w as Record<string, unknown>).dispatchId)))
 }
 
+/** The live workers of `orca orchestration worker-list --json`: dispatch id -> its workspace ("" when the row names none); null when the
+ * output is not that list. A Map answers `has` like liveDispatches' Set, so workersFromItems takes either. */
+export function liveWorkers(stdout: string): Map<string, string> | null {
+  let j: unknown
+  try {
+    j = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  const o = obj(j)
+  const ws = obj(o?.result)?.workers
+  if (o?.ok !== true || !Array.isArray(ws)) return null
+  const out = new Map<string, string>()
+  for (const w of ws.map(obj)) if (w && w.liveness === 'live' && str(w.dispatchId)) out.set(str(w.dispatchId), typeof w.workspace === 'string' ? w.workspace.trim() : '') // a path as is: str() would fold its spaces
+  return out
+}
+
 /**
  * The workers a bot started, from `orca bot item list --bot <name> --json`: running ones, and ones that ended in the last FINISHED_SHOW_MS.
- * `live` is liveDispatches of the worker list (null: unknown, so the age cap decides).
+ * `live` is liveDispatches of the worker list (null: unknown, so the age cap decides), or liveWorkers' map, which also gives each live
+ * worker's workspace. `homes` remembers workspaces from earlier polls, so a worker that has just ended (no longer listed) keeps its own.
  */
-export function workersFromItems(stdout: string, now: number, live: Set<string> | null): Sub[] {
+export function workersFromItems(stdout: string, now: number, live: Set<string> | Map<string, string> | null, homes?: Map<string, string>): Sub[] {
   let j: unknown
   try {
     j = JSON.parse(stdout)
@@ -95,10 +115,12 @@ export function workersFromItems(stdout: string, now: number, live: Set<string> 
       if (!ref || !Number.isFinite(started)) continue
       const label = cut(str(k.title) || 'worker')
       const settled = k.settledAt == null ? null : Number(k.settledAt)
+      const ws = (live instanceof Map ? live.get(ref) : '') || homes?.get(ref) || ''
+      const at = ws ? { workspace: ws } : {}
       if (settled === null) {
-        if (live ? live.has(ref) : now - started <= WORKER_MAX_MS) out.push({ id: ref, label, state: 'working', since: started, kind: 'worker' })
+        if (live ? live.has(ref) : now - started <= WORKER_MAX_MS) out.push({ id: ref, label, state: 'working', since: started, kind: 'worker', ...at })
       }
-      else if (Number.isFinite(settled) && now - settled <= FINISHED_SHOW_MS) out.push({ id: ref, label, state: 'finished', since: settled, kind: 'worker' })
+      else if (Number.isFinite(settled) && now - settled <= FINISHED_SHOW_MS) out.push({ id: ref, label, state: 'finished', since: settled, kind: 'worker', ...at })
     }
   }
   return sortSubs(out)

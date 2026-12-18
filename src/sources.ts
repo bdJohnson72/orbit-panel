@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 import { botBodies, parseAsked, parseBotList, parseChats, parseDone } from './bots.ts'
 import type { BotBody, ChatFacts, RawBot } from './bots.ts'
-import { FINISHED_SHOW_MS, STALE_MS, liveDispatches, subsFromFiles, workersFromItems } from './subagents.ts'
+import { FINISHED_SHOW_MS, STALE_MS, liveDispatches, liveWorkers, subsFromFiles, workersFromItems } from './subagents.ts'
 import type { Sub, SubFile } from './subagents.ts'
 
 
@@ -126,14 +126,19 @@ export const execCli: Exec = (file, args) =>
 export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null }
 
 /** The Orca workers a bot started and has not finished with (src/subagents.ts workersFromItems). An unreadable list is none. */
-export async function readBotWorkers(bin: string, name: string, now: number, live: Set<string> | null, exec: Exec = execCli): Promise<Sub[]> {
+export async function readBotWorkers(bin: string, name: string, now: number, live: Set<string> | Map<string, string> | null, exec: Exec = execCli, homes?: Map<string, string>): Promise<Sub[]> {
   if (name.startsWith('-')) return []
-  return workersFromItems((await exec(bin, ['bot', 'item', 'list', '--bot', name, '--json'])).stdout, now, live)
+  return workersFromItems((await exec(bin, ['bot', 'item', 'list', '--bot', name, '--json'])).stdout, now, live, homes)
 }
 /** The live Orca workers' dispatch ids, asked once per poll; null when the list cannot be read. */
 export async function readLiveDispatches(bin: string, exec: Exec = execCli): Promise<Set<string> | null> {
   return liveDispatches((await exec(bin, ['orchestration', 'worker-list', '--terminal-state', 'active', '--limit', '100', '--json'])).stdout)
 }
+/** The same list with each live worker's workspace (subagents.ts liveWorkers); null when it cannot be read. */
+export async function readLiveWorkers(bin: string, exec: Exec = execCli): Promise<Map<string, string> | null> {
+  return liveWorkers((await exec(bin, ['orchestration', 'worker-list', '--terminal-state', 'active', '--limit', '100', '--json'])).stdout)
+}
+const HOMES_MAX = 400 // workspaces remembered for workers that have ended (newest kept)
 
 /** Does this chat's last turn end asking the person something (bots.ts parseAsked)? An unreadable chat is not a question. */
 export async function readAsked(bin: string, chat: string, exec: Exec = execCli): Promise<boolean> {
@@ -142,7 +147,9 @@ export async function readAsked(bin: string, chat: string, exec: Exec = execCli)
   return a.ok && a.value
 }
 
-export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exec }): Promise<BotRead> {
+// homes: a map the caller keeps across polls, dispatch id -> workspace. A live worker's workspace is noted in it, so once its link settles
+// and the worker leaves the active list, its astronaut still knows its project for the 90 s it shows as done.
+export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exec; homes?: Map<string, string> }): Promise<BotRead> {
   const exec = opts.exec ?? execCli
   const bins = opts.bins && opts.bins.length ? opts.bins : CLI_BINS
   let bin: string | null = null
@@ -159,7 +166,10 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
   if (!parsed.ok) return { bodies: [], unreachable: 0, error: list.code === 0 ? parsed.error : `orca bot list failed (${list.code}): ${parsed.error}`, bin }
   const { bots, unreachable } = parsed.value
   const facts = new Map<string, ChatFacts>()
-  const live = bots.length ? await readLiveDispatches(bin, exec) : null
+  const live = bots.length ? await readLiveWorkers(bin, exec) : null
+  const homes = opts.homes ?? new Map<string, string>()
+  if (live) for (const [id, ws] of live) if (ws) homes.delete(id), homes.set(id, ws) // newest last
+  while (homes.size > HOMES_MAX) homes.delete(homes.keys().next().value as string)
   let next = 0
   const run = async (): Promise<void> => {
     while (next < bots.length) {
@@ -170,7 +180,7 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
       if (!f.ok) continue
       // Did its last turn end asking the person something (bots.ts parseAsked)? Read from the chat a click opens.
       const chat = f.value.chat
-      const workers = await readBotWorkers(bin as string, b.name, opts.now ?? Date.now(), live, exec)
+      const workers = await readBotWorkers(bin as string, b.name, opts.now ?? Date.now(), live, exec, homes)
       if (chat && !chat.startsWith('-')) facts.set(b.id, { ...f.value, workers, asked: await readAsked(bin as string, chat, exec) })
       else facts.set(b.id, { ...f.value, workers })
     }

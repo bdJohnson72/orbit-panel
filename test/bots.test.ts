@@ -297,3 +297,25 @@ test('chat endings: the closing report after an answer is not an ask (green and 
     assert.match(last, /\u{1F7E2}/u, `${bot}: the fixture carries the list the rule reads`)
   }
 })
+
+// ---- astronautsOf: a bot's workers joined to where the sky draws their worktree
+import { astronautsOf } from '../src/bots.ts'
+import type { WsHome } from '../src/bots.ts'
+const homesFx: WsHome[] = [
+  { id: 'w-shop', path: '/dev/trees/shop/x', planet: 'p:shop', project: 'Shop', agents: [{ state: 'working', terminalId: 't-1' }] },
+  { id: 'w-blocked', path: '/dev/trees/shop/y', planet: 'p:shop', project: 'Shop', agents: [{ state: 'working', terminalId: 't-2' }, { state: 'blocked', terminalId: 't-3' }] },
+  { id: 'w-hidden', path: '/dev/trees/gone', planet: null, project: '', agents: [] }
+]
+const wk = (id: string, workspace: string | undefined, state: 'working' | 'finished' = 'working') => ({ id, label: 'item ' + id, state, since: 5, kind: 'worker' as const, ...(workspace ? { workspace } : {}) })
+test('astronautsOf: joins by path or by id; blocked or waiting in the worktree is needs-you with that terminal; a finished worker is done', () => {
+  const r = astronautsOf([wk('a', 'repo::/dev/trees/shop/x'), wk('b', 'w-blocked'), wk('c', 'repo::/dev/trees/shop/x', 'finished')], homesFx)
+  assert.deepEqual(r.map((a) => [a.id, a.planet, a.state, a.terminalId, a.workspaceId]), [
+    ['a', 'p:shop', 'working', 't-1', 'w-shop'],
+    ['b', 'p:shop', 'needs-you', 't-3', 'w-blocked'],
+    ['c', 'p:shop', 'done', 't-1', 'w-shop']
+  ])
+})
+test('astronautsOf, controls: no workspace, an unknown one, an undrawn one, or a subagent is no astronaut', () => {
+  const sub = { ...wk('s', 'repo::/dev/trees/shop/x'), kind: 'subagent' as const }
+  assert.deepEqual(astronautsOf([wk('a', undefined), wk('b', 'repo::/dev/other'), wk('c', 'repo::/dev/trees/gone'), sub], homesFx), [])
+})

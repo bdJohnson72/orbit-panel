@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
@@ -10,22 +10,32 @@
   "description": "A calm night-sky view of your Orca agents: a planet per project, a dot per agent, an optional sun in the middle. Anything waiting on you pulses amber.",
   "cover": {
     "path": "assets/cover.jpg",
-    "alt": "Orbit's night sky: eight project planets around a web-app sun, agents orbiting as small lights, two pulsing amber under an aurora"
+    "alt": "Orbit on a big monitor: project planets round a web-app sun, two bots parked by the planets their workers are on, and the Out working rail naming five workers"
   },
   "screenshots": [
     {
       "path": "assets/overview.jpg",
-      "alt": "Overview: 15 agents across 8 projects, a working bot on the outer ring, and the header counting 2 that need you",
-      "caption": "Your whole fleet, calm, on one sky"
+      "alt": "Big monitor: two bots parked by their planets with a cable each, and the rail docked on the right naming their 5 workers, one needing you",
+      "caption": "On a big monitor the Out working rail docks beside the sky and names every worker"
+    },
+    {
+      "path": "assets/sidebar.jpg",
+      "alt": "Two sidebar views: the sky with an Out working 5 button in the header, and the same panel with the rail opened over the sky",
+      "caption": "In the sidebar the rail waits behind one button"
+    },
+    {
+      "path": "assets/bot-card.jpg",
+      "alt": "Hover card for the Scout bot beside the rail: working 11 minutes, its purpose, and its three workers, the long titles ending in an ellipsis",
+      "caption": "A bot's card lists its workers and stays inside the sky"
     },
     {
       "path": "assets/needs-you.jpg",
-      "alt": "Tilted view with a pinned card: Migrate tax tables, blocked, needs you for 3 minutes, in billing-api on main",
+      "alt": "Pinned card: Migrate tax tables, blocked, needs you, in billing-api on its own branch",
       "caption": "Amber means it needs you; the card says what and for how long"
     },
     {
       "path": "assets/planet-zoom.jpg",
-      "alt": "Zoomed into the mobile-app planet: two working agents and one waiting under an amber aurora, with a back to all button",
+      "alt": "Zoomed into the billing-api planet with Scout parked beside it and the rail still docked",
       "caption": "Click a planet to zoom into its system"
     }
   ],

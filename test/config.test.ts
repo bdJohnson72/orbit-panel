@@ -108,3 +108,11 @@ test('previewSubagents (dev) keeps n (1-6) and a bot name; a number alone means 
   assert.deepEqual(mergeConfig({ previewSubagents: { n: 2, bot: 'Desk' } }, { previewSubagents: 0 }), {})
   assert.deepEqual(mergeConfig({ previewSubagents: { n: 2, bot: 'Desk' } }, { previewSubagents: '' }), {})
 })
+
+test('previewBots also takes { state, workers, project } (workers held to 0-4; idle allowed there); a bad state is dropped', () => {
+  assert.deepEqual(mergeConfig({}, { previewBots: { A: { state: 'working', workers: 9, project: ' Hub ' }, B: { state: 'idle', workers: 1 }, C: { state: 'asleep', workers: 2 }, D: 'working' } }).previewBots, {
+    A: { state: 'working', workers: 4, project: 'Hub' },
+    B: { state: 'idle', workers: 1, project: '' },
+    D: 'working'
+  })
+})

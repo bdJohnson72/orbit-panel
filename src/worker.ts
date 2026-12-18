@@ -9,8 +9,8 @@ import { parseCenter, sameTitle, sunLabel, sunSpec } from './center.ts'
 import { mergeConfig, type Config } from './config.ts'
 import { applyVisibility, projectChoices, type ProjectChoice } from './filter.ts'
 import { isBotWorkspace, placeWorkspace, planetForProject } from './mapping.ts'
-import { botKey, liveOf, withLive } from './bots.ts'
-import type { BotBody, Live, LiveRow } from './bots.ts'
+import { astronautsOf, botKey, liveOf, withLive } from './bots.ts'
+import type { Astronaut, BotBody, Live, LiveRow, WsHome } from './bots.ts'
 import { CLI_BINS, findTranscript, openBotChat, readAsked, readBots, readSubagents } from './sources.ts'
 import { sortSubs } from './subagents.ts'
 import type { Sub } from './subagents.ts'
@@ -128,9 +128,28 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // n fake working agents, to look at how bodies grow. Never set outside a screenshot.
   // Dev only (orbit.config.set {previewBots: {"<bot name>": "working" | "needs-you"}}): shows those bots in that state, started four
   // minutes ago, to shoot the look while no bot is in it. Never set outside a screenshot.
+  // An entry with workers ({ state, workers: n, project }) also gives that bot n fake working astronauts by that project's planet (by name;
+  // empty or unknown: the first planet with agents, else the first planet), so one shot shows a parked bot with its workers.
   function padded(s0: OrbitSnapshot): OrbitSnapshot {
     const pb = config.previewBots
-    let s = pb ? { ...s0, bots: s0.bots.map((b) => (pb[b.name] ? { ...b, state: pb[b.name] as BotBody['state'], since: Date.now() - 4 * 60_000 } : b)) } : s0
+    const t = Date.now()
+    const fakeAstros = (botId: string, n: number, project: string): { astronauts: Astronaut[]; workers: Sub[] } => {
+      const p = s0.planets.find((q) => !!project && sameTitle(q.name, project)) ?? s0.planets.find((q) => q.moons.length > 0) ?? s0.planets[0]
+      if (!p || n <= 0) return { astronauts: [], workers: [] }
+      const ids = Array.from({ length: n }, (_, i) => `preview-${botId}-w${i}`)
+      return {
+        astronauts: ids.map((id, i): Astronaut => ({ id, label: `preview worker ${i + 1}`, state: 'working', since: t - (i + 2) * 60_000, workspaceId: `preview-ws-${id}`, planet: `p:${p.id}`, project: p.name, terminalId: null })),
+        workers: ids.map((id, i): Sub => ({ id, label: `preview worker ${i + 1}`, state: 'working', since: t - (i + 2) * 60_000, kind: 'worker' }))
+      }
+    }
+    const preview = (b: BotBody): BotBody => {
+      const v = pb?.[b.name]
+      if (!v) return b
+      if (typeof v === 'string') return { ...b, state: v, since: t - 4 * 60_000 }
+      const f = fakeAstros(b.id, v.workers, v.project)
+      return { ...b, state: v.state, since: v.state === 'idle' ? null : t - 4 * 60_000, astronauts: [...(b.astronauts ?? []), ...f.astronauts], workers: [...b.workers, ...f.workers], subs: sortSubs([...b.subs, ...f.workers]) }
+    }
+    let s = pb ? { ...s0, bots: s0.bots.map(preview) } : s0
     if (config.previewSubagents) s = previewSubs(s, config.previewSubagents.n, config.previewSubagents.bot)
     const n = Math.min(40, Math.floor(config.previewAgents ?? 0))
     if (n <= 0) return s
@@ -166,6 +185,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // Bots are read by running the orca CLI (readBots in sources.ts) on a slow timer, and cached here. A snapshot never waits for it:
   // build() copies the cache. Off, a missing CLI, a failing CLI and bad output all leave the cache empty and never throw.
   const botCache = { items: [] as BotBody[], note: '', bin: null as string | null, started: false, polling: false, sig: '', logged: '', inflight: null as Promise<void> | null }
+  const workerHomes = new Map<string, string>() // dispatch id -> workspace, kept across polls (readBots homes)
   const botsReset = (): void => {
     Object.assign(botCache, { items: [], note: '', bin: null, started: false, sig: '', logged: '' })
   }
@@ -178,7 +198,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         botsReset()
         return
       }
-      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec })
+      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec, homes: workerHomes })
       if (config.bots !== true) return // switched off while the CLI ran
       if ((r.error ?? '') !== botCache.logged) {
         botCache.logged = r.error ?? ''
@@ -302,6 +322,23 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     orca.panels.post('orbit.clock', { t } as never)
     return { t } as never
   })
+  // Holds the hover card open on a body (a screenshot: `orca plugin shot` cannot hover an html panel). Kept in storage so a panel the shot
+  // opens fresh gets it; { hold: null } lets go. hold: { id?, name?, x?: number | 'rail', y?: number }.
+  orca.panels.handle('orbit.hover.set', async (input: any) => {
+    const h = input?.hold
+    let hold: Record<string, string | number> | null = null // plain JSON only: storage refuses a value with undefined in it
+    if (h && typeof h === 'object' && (typeof h.id === 'string' || typeof h.name === 'string')) {
+      hold = {}
+      if (typeof h.id === 'string') hold.id = h.id
+      if (typeof h.name === 'string') hold.name = h.name
+      if (h.x === 'rail' || (typeof h.x === 'number' && Number.isFinite(h.x))) hold.x = h.x
+      if (typeof h.y === 'number' && Number.isFinite(h.y)) hold.y = h.y
+    }
+    await orca.storage.set('hover', hold)
+    orca.panels.post('orbit.hover', { hold } as never)
+    return { hold } as never
+  })
+  orca.panels.handle('orbit.hover.get', async () => ({ hold: ((await orca.storage.get('hover')) as unknown) ?? null }) as never)
   // Opens or closes the settings view from outside (a screenshot); a person clicks the gear.
   orca.panels.handle('orbit.settings.set', async (input: any) => {
     orca.panels.post('orbit.settings', { open: input?.open !== false } as never)
@@ -421,12 +458,14 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     let sunAgent: OrbitAgent | null = null
     let needs = 0
     let outside = 0 // agents in a workspace with no project: not drawn (planets are projects only), but counted in the header
+    const homes: WsHome[] = [] // where each visible workspace is drawn, for the bots' astronauts (bots.ts astronautsOf)
 
     for (const w of workspaces) {
       const raw = agentCache.get(w.id) ?? []
       const proj = w.projectId ? projectById.get(w.projectId) : undefined
       // D18: the planet is the project the sidebar shows; a scratch run belongs to the sun by path.
       const place = placeWorkspace(w, proj, roots, spec.projectId)
+      homes.push({ id: w.id, path: w.path, planet: place.kind === 'sun' ? 'sun' : place.kind === 'none' ? null : `p:${place.id}`, project: place.kind === 'sun' ? (sunProject?.name ?? '') : place.kind === 'none' ? '' : place.name, agents: raw.map((a) => ({ state: a.state, terminalId: a.terminalId })) })
       if (place.kind === 'none') {
         // Planets are projects only, so a workspace with no project is not drawn. Its agents still count: a blocked one there needs the
         // person as much as one on a planet, so it is in "need you", and the header says how many agents are outside any project.
@@ -501,7 +540,12 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       const k = botKey(w.name)
       botSubs.set(k, [...(botSubs.get(k) ?? []), ...sessionsOf(agentCache.get(w.id) ?? [], now).flatMap((id) => subsOf(id))])
     }
-    const bots = config.bots === true ? withLive(botCache.items, botLive).map((b) => ({ ...b, subs: sortSubs([...b.workers, ...(botSubs.get(botKey(b.name)) ?? [])]) })) : []
+    // A worker's workspace only joins it to its project here (astronautsOf); the path is not posted to the panel.
+    const bare = (x: Sub): Sub => {
+      const { workspace: _w, ...rest } = x
+      return rest
+    }
+    const bots = config.bots === true ? withLive(botCache.items, botLive).map((b) => ({ ...b, workers: b.workers.map(bare), astronauts: astronautsOf(b.workers, homes), subs: sortSubs([...b.workers.map(bare), ...(botSubs.get(botKey(b.name)) ?? [])]) })) : []
     needs += bots.filter((b) => b.state === 'needs-you').length
     // D7: every sidebar-visible project is a planet, busy or idle. Hidden projects were
     // dropped above; the sun's project and scratch runs are not planets (D18). An idle one is drawn small and dim, in the slot its name sorts to.
@@ -593,6 +637,16 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   orca.panels.handle('orbit.focus', async (input: any) => {
     const r = await orca.host.call('terminal.focus', { terminalId: String(input?.terminalId) })
     return r as never
+  })
+  // A click on a rail row whose worker runs as a chat: Orca lists no terminal for it, so show its workspace, where its chat tab is. Only a
+  // workspace Orca lists now is opened.
+  orca.panels.handle('orbit.reveal', async (input: any) => {
+    const id = typeof input?.workspaceId === 'string' ? input.workspaceId : ''
+    if (!id) return { opened: false, message: 'Orbit does not know that worker\'s workspace: open it from its bot\'s chat.' } as never
+    const wl = await orca.host.call('workspace.list', {})
+    if (!wl.workspaces.some((w) => w.id === id)) return { opened: false, message: 'That workspace is no longer in Orca: the worker may have ended.' } as never
+    const r = await orca.host.call('workspace.open', { workspaceId: id })
+    return { opened: r.opened === true } as never
   })
   // The panel reports its own real frame time now and then; it lands in `orca plugin logs`.
   orca.panels.handle('orbit.perf', async (input: any) => {

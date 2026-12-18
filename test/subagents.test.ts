@@ -93,3 +93,23 @@ test('liveDispatches: the live rows of `orca orchestration worker-list --json` (
   assert.deepEqual([...(liveDispatches(out) ?? [])], ['ctx_a'])
   for (const bad of ['', '{"ok":false,"error":{"code":"run_required"}}', '{"ok":true,"result":{}}']) assert.equal(liveDispatches(bad), null)
 })
+
+import { liveWorkers } from '../src/subagents.ts'
+test('liveWorkers: each live worker\'s workspace, verbatim (spaces kept); the Map answers has() for workersFromItems like the Set', () => {
+  const out = JSON.stringify({ ok: true, result: { workers: [
+    { dispatchId: 'ctx_1', liveness: 'live', workspace: 'r1::/dev/My  Folder/x' },
+    { dispatchId: 'ctx_2', liveness: 'exited', workspace: 'r1::/dev/y' },
+    { dispatchId: 'ctx_3', liveness: 'live' }
+  ] } })
+  const m = liveWorkers(out)!
+  assert.deepEqual([...m], [['ctx_1', 'r1::/dev/My  Folder/x'], ['ctx_3', '']])
+  assert.equal(liveWorkers('nope'), null)
+  const items = JSON.stringify({ ok: true, result: { items: [{ links: [
+    { kind: 'dispatch', ref: 'ctx_1', title: 'one', startedAt: 1000, settledAt: null },
+    { kind: 'dispatch', ref: 'ctx_9', title: 'ended', startedAt: 1000, settledAt: 5000 }
+  ] }] } })
+  const subs = workersFromItems(items, 6000, m, new Map([['ctx_9', 'r1::/dev/z']]))
+  assert.deepEqual(subs.map((x) => [x.id, x.state, x.workspace]), [['ctx_1', 'working', 'r1::/dev/My  Folder/x'], ['ctx_9', 'finished', 'r1::/dev/z']])
+  // control: with no homes, the worker that has ended has no workspace (so it can not be placed)
+  assert.equal(workersFromItems(items, 6000, m).find((x) => x.id === 'ctx_9')?.workspace, undefined)
+})
