@@ -172,6 +172,8 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .dbot { color: var(--fg-1); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .dtitle { color: var(--fg-2); font-size: 13px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dage { color: var(--fg-3); font-size: 13px; }
+.dgo { flex: none; background: transparent; border: 0; color: var(--fg-2); font: inherit; font-size: 13px; padding: 0 2px; cursor: pointer; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; }
+.dgo:hover { color: var(--fg-1); }
 .dof { color: rgba(255, 184, 92, 0.75); font-size: 13px; margin-top: 6px; }
 .dq { margin: 2px 0 6px; color: var(--fg-1); font-size: 14px; line-height: 1.4; }
 .dopts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

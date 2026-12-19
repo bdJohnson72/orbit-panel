@@ -72,14 +72,14 @@ type OrbitSnapshot = {
   projects: ProjectChoice[] // every sidebar project, for the control panel's checkboxes
   decide: DecidePayload // the decide-now drawer (Orbit 1.3): what waits on the person, oldest first
   sources: { down: string | null } // a data source that stopped answering, in words; null while every source answers
-  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; decideSend: string[]; botsNote: string; tilt: number; scenery: boolean }
+  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; botsNote: string; tilt: number; scenery: boolean }
 }
 
-// One wait as the drawer shows it: send = a click sends the choice to the bot (decideSend); sent = question index -> what went out;
+// One wait as the drawer shows it: sent = question index -> what went out;
 // note = why the last click sent nothing. readOnly: the panel shows no buttons that act (the AIOS port sets it).
-type DecideItem = Wait & { send: boolean; sent: Record<string, { label: string; at: number }>; note: string | null }
+type DecideItem = Wait & { sent: Record<string, { label: string; at: number }>; note: string | null }
 type DecidePayload = { on: boolean; items: DecideItem[]; readOnly: boolean }
-type ChooseResult = { mode: 'sent' | 'already' | 'opened' | 'stale' | 'failed' | 'gone' | 'off'; message: string; sent?: { label: string; at: number } }
+type ChooseResult = { mode: 'sent' | 'already' | 'stale' | 'failed' | 'gone' | 'off'; message: string; sent?: { label: string; at: number } }
 
 /** "Testing · ABC-123" -> "Testing". Claude Code's own titles carry no " · ", so no phase. */
 function phaseOf(title: string | null): string | null {
@@ -272,16 +272,16 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   }
   // ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3)
   // What waits on the person comes with the bot poll (botCache.waits). A click on an option of a full card comes here as
-  // orbit.decide.choose { key, qi, label }. With sending off for that bot (the default) it opens the bot's chat. With it on (decideSend)
-  // the item is read again (`orca bot item show`), and only if the same question still waits does one handoff go to bot:<id> --item <n>, which wakes the bot in the chat that owns the item
-  // (decide.ts sendArgs, the body on stdin). Each question is answered once: the sent register is kept in storage. The drawer never types
+  // orbit.decide.choose { key, qi, label }, for every bot with no opt-in (2026-12-19: answering never moves the person's focus, so a
+  // choice never opens a chat, focuses a terminal or switches a workspace; the card's own "Open chat ↗" goes to orbit.bot.open). The
+  // item is read again (`orca bot item show`), and only if the same question still waits does one handoff go to bot:<id> --item <n>,
+  // which wakes the bot in the chat that owns the item (decide.ts sendArgs, the body on stdin). Each question is answered once: the sent register is kept in storage. The drawer never types
   // into a terminal.
   const decideSent = new Map<string, { label: string; at: number }>() // choiceKey -> what went out
   const decideNotes = new Map<string, string>() // wait key -> why the last click sent nothing
   const inflight = new Map<string, Promise<ChooseResult>>()
   const notify: NotifyState = { told: null, pending: null }
   let barSig = ''
-  const sendOn = (botId: string): boolean => (config.decideSend ?? []).includes(botId)
   const saveDecideSent = (): Promise<void> => orca.storage.set('decide.sent', Object.fromEntries(decideSent) as never)
   // A choice is remembered until its item stops waiting or asks something else; only a good read forgets (pollBotsOnce).
   function pruneSent(waits: Wait[]): void {
@@ -299,7 +299,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         const v = decideSent.get(choiceKey(w.key, qi))
         if (v) sent[String(qi)] = v
       })
-      return { ...w, send: sendOn(w.botId), sent, note: decideNotes.get(w.key) ?? null }
+      return { ...w, sent, note: decideNotes.get(w.key) ?? null }
     })
     return { on: true, items, readOnly: false }
   }
@@ -349,12 +349,6 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     const w = botCache.waits.find((x) => x.key === key)
     if (!w) return { mode: 'gone', message: 'This no longer waits on you.' }
     if (!w.questions[qi]?.options.includes(label)) return { mode: 'gone', message: 'That option is not on the card.' }
-    if (!sendOn(w.botId)) {
-      const b = botCache.items.find((x) => x.id === w.botId)
-      if (!b?.chat || !botCache.bin) return { mode: 'failed', message: `${w.bot} has no open chat to show.` }
-      const r = await openBotChat({ bin: botCache.bin, chat: b.chat, name: b.name, exec: dp.botExec })
-      return { mode: r.ok ? 'opened' : 'failed', message: r.ok ? `Opened ${w.bot}'s chat.` : r.message }
-    }
     const ck = choiceKey(w.key, qi)
     const done = decideSent.get(ck)
     if (done) return { mode: 'already', message: `Already handed to ${w.bot}.`, sent: done }
@@ -741,7 +735,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       // a project given by name or folder is shown as its id, so the gear list's select finds the option
       decide: decidePayload(),
       sources: { down: config.bots === true && botCache.downSince !== null ? `Orca CLI not answering since ${hhmm(botCache.downSince)}` : null },
-      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: config.bots === true, decideSend: config.decideSend ?? [], botsNote: config.bots === true ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false }
+      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: config.bots === true, botsNote: config.bots === true ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false }
     }
     last = snap
     return snap

@@ -1774,21 +1774,6 @@ function renderSettings() {
   SET.scenery.checked = st.scenery !== false
   SET.bots.checked = !!st.bots
   SET.botsNote.textContent = st.bots ? st.botsNote || 'Reading the bots…' : ''
-  const on = new Set(st.decideSend || [])
-  const list = SET.sendList
-  const readOnly = !!(S.raw && S.raw.decide && S.raw.decide.readOnly) // the AIOS tab: never offer to send
-  const kids = ((!readOnly && st.bots && S.raw && S.raw.bots) || []).map((b) => {
-    const lab = el('label', 'set-check')
-    const c = el('input', '', null, lab)
-    c.type = 'checkbox'
-    c.checked = on.has(b.id)
-    c.dataset.sendBot = b.id
-    c.addEventListener('change', () => sendConfig({ decideSend: { id: b.id, on: c.checked } }))
-    el('span', '', b.name, lab)
-    return lab
-  })
-  if (!kids.length) kids.push(el('p', 'set-hint', readOnly ? 'Set in Orca: this view only shows what waits.' : 'Turn on the bots above to choose.'))
-  if (list.replaceChildren) list.replaceChildren(...kids)
   const shown = rows.filter((r) => r.shown).length
   SET.count.textContent = shown + ' of ' + rows.length + ' shown'
 }
@@ -1926,11 +1911,7 @@ function buildSettings(rows) {
   el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. It asks the orca command line tool every 45 seconds or so; with no tool, the ring stays empty. A working bot gets a bright ring, ripples and a label with how long; one waiting on you wears a steady amber ring and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
   SET.botsNote = el('p', 'set-msg', '', sb)
   SET.bots = bots
-  // Orbit 1.3: what a click on a decide-now card does, per bot. Off (the default): it opens the bot's chat. On: it sends the choice to
-  // the bot as a handoff on its item (it wakes the bot), after reading the item again, once.
-  el('h3', 'set-h', 'Decide now: send my choice to', sb)
-  el('p', 'set-hint', 'A ticked bot gets your click as a message (the item, the question, the option and the time), sent once, after Orbit reads the item again. An unticked bot: a click opens its chat. Orbit never types into a terminal.', sb)
-  SET.sendList = el('div', 'set-list', null, sb)
+  el('p', 'set-hint', 'Decide now (D): a click on an option hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. "Open chat ↗" on a card is the only thing in the drawer that opens a chat. Orbit never types into a terminal.', sb)
 
   // plugin
   const sg = el('div', 'set-sec', null, body)
@@ -2151,15 +2132,26 @@ function renderDecide() {
     choose: async (it, qi, label) => {
       if (S.snap.decide.readOnly || decideUi.busy) return
       decideUi.busy = it.key
-      decideUi.msg[it.key] = it.send ? 'Reading the item again…' : ''
+      decideUi.msg[it.key] = 'Reading the item again…'
       renderDecide()
       try {
         const r = await orca.plugin.request('orbit.decide.choose', { key: it.key, qi, label })
-        decideUi.msg[it.key] = r && r.mode === 'opened' ? '' : (r && r.message) || ''
+        decideUi.msg[it.key] = (r && r.message) || ''
       } catch (e) {
         decideUi.msg[it.key] = 'Nothing was sent: ' + (e.message || e.code || 'the worker did not answer') + '.'
       }
       decideUi.busy = null
+      renderDecide()
+    },
+    // the only control in the drawer that navigates: the same call as a click on the bot in the sky
+    open: async (it) => {
+      if (S.snap.decide.readOnly) return
+      try {
+        const r = await orca.plugin.request('orbit.bot.open', { id: it.botId })
+        decideUi.msg[it.key] = r && r.ok ? '' : (r && r.message) || 'Could not open its chat.'
+      } catch (e) {
+        decideUi.msg[it.key] = 'Could not open its chat: ' + (e.message || e.code || 'the worker did not answer') + '.'
+      }
       renderDecide()
     }
   }, Date.now())

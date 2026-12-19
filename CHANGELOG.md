@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 (2026-12-19)
+
+- **Answering keeps you where you are.** A click on an option in the decide-now drawer now hands your choice to the bot for every bot, with nothing to turn on, and never opens a chat, focuses a terminal or switches a workspace. Each card has an "Open chat ↗" link by the bot's name, the drawer's only control that navigates. The choice is still read again first and sent once.
+- The per-bot "Decide now: send my choice to" setting (`decideSend`) is gone; a stored value is ignored and dropped on the next settings change.
+- Roadmap: "since you left", stuck-worker detection, four worker states and a still-sky switch join Next ahead of the light-theme sky; sound cues are now one once-per-wait chime, off by default.
+
+Access is unchanged from 1.3.0. 333 tests pass.
+
 ## 1.3.0 "Calm command center" (2026-12-19)
 
 This release also carries 1.2 "Bots belong somewhere", which was not published on its own.

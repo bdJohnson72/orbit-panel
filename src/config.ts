@@ -8,7 +8,6 @@ export type Config = {
   centerLabel?: string // the words under the sun, instead of "<project> · <agent title>"
   hiddenProjects?: string[] // project ids the person unchecked; absent = every project shown, so a new project is shown
   sunRoots?: SunRoot[] // scratch-run folders that belong to the sun (a prefix ending in "-" or "/" matches any path that starts with it)
-  decideSend?: string[] // bot ids whose decide-now clicks send the choice to the bot; absent = every click opens the bot's chat
   bots?: boolean // true = Orca bots orbit as stations and satellites (needs the orca CLI); absent = off
   tilt?: number // the view angle in whole degrees, 1..VIEW_ANGLE_MAX: the solar system tipped toward the viewer; absent = 0, top-down
   scenery?: false // false = the extra scenery is off; absent = on (the default)
@@ -63,6 +62,7 @@ const roots = (v: unknown): SunRoot[] | undefined => {
 export function mergeConfig(cur: Config, input: unknown): Config {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const next: Config = { ...cur }
+  delete (next as Record<string, unknown>).decideSend // gone 2026-12-19 (every bot gets the decide-now choice): an old stored list is dropped
   if ('sunRoots' in i) next.sunRoots = roots(i.sunRoots)
   if ('centerLabel' in i) next.centerLabel = text(i.centerLabel)
   if ('previewAgents' in i) next.previewAgents = Number(i.previewAgents) > 0 ? Number(i.previewAgents) : undefined
@@ -93,18 +93,6 @@ export function mergeConfig(cur: Config, input: unknown): Config {
   }
   if (i.bots === true) next.bots = true
   else if (i.bots === false) next.bots = undefined // off is the default
-  if ('decideSend' in i) {
-    const d = i.decideSend
-    if (Array.isArray(d)) next.decideSend = ids(d)
-    else if (d && typeof d === 'object') {
-      const { id, on } = d as { id?: unknown; on?: unknown }
-      const key = text(id)
-      if (key !== undefined && typeof on === 'boolean') {
-        const rest = (next.decideSend ?? []).filter((x) => x !== key)
-        next.decideSend = on ? [...rest, key] : rest.length ? rest : undefined
-      }
-    } else next.decideSend = undefined
-  }
   if ('tilt' in i) next.tilt = angle(i.tilt)
   if (i.scenery === false) next.scenery = false
   else if (i.scenery === true) next.scenery = undefined // on is the default

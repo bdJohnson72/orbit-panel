@@ -33,12 +33,12 @@ function snapshot(sent: boolean) {
     on: true,
     readOnly: false,
     items: [
-      { key: 'k1', botId: s.bots[1].id, bot: s.bots[1].name, number: 7, title: 'Garden guide pages', since: now - 2 * 86_400_000, send: sent, note: null,
+      { key: 'k1', botId: s.bots[1].id, bot: s.bots[1].name, number: 7, title: 'Garden guide pages', since: now - 2 * 86_400_000, note: null,
         sent: sent ? { '0': { label: 'Number 1 to n', at: now - 40_000 } } : {},
         questions: [q('How should the steps be marked?', ['Number 1 to n', 'No numbers', 'Phase numbers'], 0), q('Copy the tabs to the other pages now?', ['Copy now', 'After the review'], 0)] },
-      { key: 'k2', botId: s.bots[2].id, bot: s.bots[2].name, number: 3, title: 'Lantern settings page', since: now - 60 * 60_000, send: true, note: null, sent: {},
+      { key: 'k2', botId: s.bots[2].id, bot: s.bots[2].name, number: 3, title: 'Lantern settings page', since: now - 60 * 60_000, note: null, sent: {},
         questions: [q('Ship behind a flag, or straight to review?', ['Behind a flag', 'Straight to review'], 0)] },
-      { key: 'k3', botId: s.bots[0].id, bot: s.bots[0].name, number: 9, title: 'Meter', since: now - 14 * 60_000, send: false, note: null, sent: {},
+      { key: 'k3', botId: s.bots[0].id, bot: s.bots[0].name, number: 9, title: 'Meter', since: now - 14 * 60_000, note: null, sent: {},
         questions: [q('Status bar only, or a panel too?', ['Status bar only', 'Plus a panel'], 1)] }
     ]
   }

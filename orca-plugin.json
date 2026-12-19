@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
@@ -15,7 +15,7 @@
   "screenshots": [
     {
       "path": "assets/decide.jpg",
-      "alt": "The decide-now drawer: Herald's card with two questions and a recommended option each, and one-line rows for Ledger and Scout",
+      "alt": "The decide-now drawer: Herald's card with two questions, a recommended option each and an Open chat link, and rows for Ledger and Scout",
       "caption": "Decide now: what your bots wait on you for, oldest first"
     },
     {

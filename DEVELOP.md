@@ -22,3 +22,7 @@ These are for working on Orbit itself. A person using Orbit never needs them, an
 ## Headless shots
 
 `node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, and a card after a send. Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again. These are for checks only; the store screenshots come from `orca plugin shot` on the real panel.
+
+## Decide now: a click never moves focus
+
+An option click on a decide-now card goes to `orbit.decide.choose` and only ever hands the choice to the bot (read again, sent once), for every bot with no setting. It never opens a chat, focuses a terminal or switches a workspace. The card's "Open chat ↗" (`data-act="open"`, `orbit.bot.open`) is the drawer's only control that navigates. Both rules have a bad control: `test/decide-worker.test.ts` (a worker that also opens the chat on a choice) and `test/drawer.test.ts` (an option button that also opens the chat). `decideSend` is gone; `mergeConfig` drops an old stored value.

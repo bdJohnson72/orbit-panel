@@ -101,25 +101,54 @@ function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { s
 const SAGE_KEY = 'bot-sage:u-sage-3:e12'
 const ATLAS_KEY = 'bot-atlas:u-atlas-7:e40'
 
-test('the snapshot lists what waits, oldest first, each with whether a click sends (off by default) and nothing sent yet', async () => {
-  const s = await boot({ bots: true, decideSend: ['bot-sage'] }, cli()).ready()
-  assert.deepEqual(s.decide.items.map((w: any) => [w.key, w.send, w.sent]), [[ATLAS_KEY, false, {}], [SAGE_KEY, true, {}]])
+test('the snapshot lists what waits, oldest first, with nothing sent yet', async () => {
+  const s = await boot({ bots: true }, cli()).ready()
+  assert.deepEqual(s.decide.items.map((w: any) => [w.key, w.sent]), [[ATLAS_KEY, {}], [SAGE_KEY, {}]])
   assert.equal(s.decide.readOnly, false)
 })
 
-test('sending off (the default): a click opens the bot\'s chat and sends nothing', async () => {
+test('every bot, no opt-in: a click hands the choice to the bot and opens no chat (focus stays where it is)', async () => {
   const c = cli()
   const o = boot({ bots: true }, c)
   await o.ready()
   const r = await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
-  assert.equal(r.mode, 'opened')
-  assert.deepEqual(c.sends(), [])
-  assert.ok(c.calls.some((x) => x.args.join(' ') === 'bot chats open home-Sage --bot Sage --focus --json'))
+  assert.equal(r.mode, 'sent', JSON.stringify(r))
+  assert.equal(c.sends().length, 1)
+  assert.ok(!c.calls.some((x) => x.args[0] === 'bot' && x.args[1] === 'chats' && x.args[2] === 'open'), 'a choice must never open a chat')
+  assert.ok(!o.hostCalls.some(([m]) => m.startsWith('terminal.') || m.startsWith('workspace.switch')))
 })
 
-test('sending on: the item is read again, then one handoff goes to bot:<id> --item <n> with the body on stdin; it never types into a terminal', async () => {
+test('an old decideSend list is ignored: an unlisted bot still gets the handoff', async () => {
   const c = cli()
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c)
+  const o = boot({ bots: true, decideSend: ['bot-atlas'] }, c)
+  await o.ready()
+  const r = await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
+  assert.equal(r.mode, 'sent', JSON.stringify(r))
+  assert.equal(c.sends().length, 1)
+})
+
+test('bad control: a worker that also opens the chat on a choice is caught', async () => {
+  const act = await mutated('worker.ts', 'const ck = choiceKey(w.key, qi)', 'const b0 = botCache.items.find((x) => x.id === w.botId); if (b0?.chat && botCache.bin) await openBotChat({ bin: botCache.bin, chat: b0.chat, name: b0.name, exec: dp.botExec }); const ck = choiceKey(w.key, qi)')
+  const c = cli()
+  const o = boot({ bots: true }, c, { act })
+  await o.ready()
+  await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
+  assert.ok(c.calls.some((x) => x.args.join(' ') === 'bot chats open home-Sage --bot Sage --focus --json'), 'the mutant opens the chat, which the test above forbids')
+})
+
+test('the chat opens only on its own control (orbit.bot.open), never from a choice', async () => {
+  const c = cli()
+  const o = boot({ bots: true }, c)
+  await o.ready()
+  const r = await o.call('orbit.bot.open', { id: 'bot-sage' })
+  assert.equal(r.ok, true)
+  assert.ok(c.calls.some((x) => x.args.join(' ') === 'bot chats open home-Sage --bot Sage --focus --json'))
+  assert.deepEqual(c.sends(), [])
+})
+
+test('a click: the item is read again, then one handoff goes to bot:<id> --item <n> with the body on stdin; it never types into a terminal', async () => {
+  const c = cli()
+  const o = boot({ bots: true }, c)
   await o.ready()
   const r = await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
   assert.equal(r.mode, 'sent', JSON.stringify(r))
@@ -136,7 +165,7 @@ test('sending on: the item is read again, then one handoff goes to bot:<id> --it
 
 test('a stale item is never sent: it no longer waits, so nothing goes out and the card says why', async () => {
   const c = cli({ show: () => sageItem({ status: 'in_progress' }) })
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c)
+  const o = boot({ bots: true }, c)
   await o.ready()
   const r = await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
   assert.equal(r.mode, 'stale')
@@ -149,7 +178,7 @@ test('a stale item is never sent: it no longer waits, so nothing goes out and th
 test('bad control: a worker that skips the read-again sends the stale item', async () => {
   const act = await mutated('worker.ts', 'const fresh = checkFresh(', 'const fresh = { ok: true, title: w.title, prompt: w.questions[qi]?.prompt ?? "" } ?? checkFresh(')
   const c = cli({ show: () => sageItem({ status: 'in_progress' }) })
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c, { act })
+  const o = boot({ bots: true }, c, { act })
   await o.ready()
   await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
   assert.equal(c.sends().length, 1)
@@ -158,7 +187,7 @@ test('bad control: a worker that skips the read-again sends the stale item', asy
 test('the same choice is sent once: a second click, two at once, and a restarted worker with the same storage send nothing more', async () => {
   const c = cli()
   const store = new Map<string, unknown>()
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c, { store })
+  const o = boot({ bots: true }, c, { store })
   await o.ready()
   const pick = { key: SAGE_KEY, qi: 0, label: 'Behind a flag' }
   const [a, b] = await Promise.all([o.call('orbit.decide.choose', pick), o.call('orbit.decide.choose', pick)])
@@ -166,7 +195,7 @@ test('the same choice is sent once: a second click, two at once, and a restarted
   assert.deepEqual([a.mode, b.mode], ['sent', 'sent']) // the second joins the send in flight
   assert.equal(again.mode, 'already')
   assert.equal(c.sends().length, 1)
-  const o2 = boot({ bots: true, decideSend: ['bot-sage'] }, c, { store })
+  const o2 = boot({ bots: true }, c, { store })
   await o2.ready()
   assert.equal((await o2.call('orbit.decide.choose', pick)).mode, 'already')
   assert.equal((await o2.call('orbit.decide.choose', { ...pick, label: 'Straight to review' })).mode, 'already') // one answer per question
@@ -176,7 +205,7 @@ test('the same choice is sent once: a second click, two at once, and a restarted
 test('bad control: a worker that forgets the sent register sends the same choice twice', async () => {
   const act = await mutated('worker.ts', 'const done = decideSent.get(ck)', 'const done = undefined && decideSent.get(ck)')
   const c = cli()
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c, { act })
+  const o = boot({ bots: true }, c, { act })
   await o.ready()
   const pick = { key: SAGE_KEY, qi: 0, label: 'Behind a flag' }
   await o.call('orbit.decide.choose', pick)
@@ -186,7 +215,7 @@ test('bad control: a worker that forgets the sent register sends the same choice
 
 test('a failed send is not remembered, so the card offers it again (control: a good send is)', async () => {
   const c = cli({ sendCode: 1 })
-  const o = boot({ bots: true, decideSend: ['bot-sage'] }, c)
+  const o = boot({ bots: true }, c)
   await o.ready()
   const r = await o.call('orbit.decide.choose', { key: SAGE_KEY, qi: 0, label: 'Behind a flag' })
   assert.equal(r.mode, 'failed')

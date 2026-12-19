@@ -1,8 +1,9 @@
 // The decide-now drawer (Orbit 1.3). Closed, it is a slim amber edge tab on the left of
 // the sky (orbit.js). Open, the oldest wait is a full card and every other wait is a one-line row. A row's only button expands it into a
 // full card: a choice is only ever made from a full card, never from a row. A card shows the bot, the item's title and its age, each
-// question with its options as buttons (the recommended one starred), and a last line that says what a click does. The worker decides
-// what a click does (src/worker.ts choose): open the bot's chat (the default) or send the choice, read again first and sent once.
+// question with its options as buttons (the recommended one starred), and a last line that says what a click does. A click on an option
+// hands the choice to the bot (src/worker.ts choose: read again first, sent once) and never moves the person's focus (2026-12-19).
+// The card's "Open chat ↗" is the only control in the drawer that navigates (orbit.bot.open).
 // Plain DOM, no innerHTML: every text from a bot goes in as textContent.
 ;(function () {
   const AGE = (ms) => {
@@ -34,6 +35,14 @@
     el('b', 'dbot', it.bot, head)
     el('span', 'dtitle', '· ' + it.title, head)
     el('span', 'dage', AGE(now - (it.since || now)), head)
+    if (!readOnly) {
+      const go = el('button', 'dgo', 'Open chat ↗', head)
+      go.type = 'button'
+      go.title = "Open " + it.bot + "'s chat"
+      go.dataset.act = 'open'
+      go.dataset.key = it.key
+      go.addEventListener('click', () => act.open(it))
+    }
     const n = it.questions.length
     it.questions.forEach((q, qi) => {
       if (n > 1) el('div', 'dof', qi + 1 + ' of ' + n, c)
@@ -57,8 +66,8 @@
     })
     const msg = (ui.msg && ui.msg[it.key]) || it.note
     if (msg) el('p', 'dnote', msg, c)
-    const foot = readOnly ? 'Answer in Orca: this view only shows what waits' : it.send ? '→ a click sends your choice to ' + it.bot : '↗ a click opens ' + it.bot + "'s chat"
-    el('p', 'dfoot' + (it.send && !readOnly ? ' sends' : ''), foot, c)
+    const foot = readOnly ? 'Answer in Orca: this view only shows what waits' : '→ a click hands your choice to ' + it.bot + '; you stay where you are'
+    el('p', 'dfoot' + (readOnly ? '' : ' sends'), foot, c)
     return c
   }
 
@@ -80,7 +89,7 @@
     return r
   }
 
-  // root: the drawer element. payload: snapshot.decide. ui: { expanded: Set of keys, busy, msg }. act: { expand(it), choose(it, qi, label) }.
+  // root: the drawer element. payload: snapshot.decide. ui: { expanded: Set of keys, busy, msg }. act: { close(), expand(it), choose(it, qi, label), open(it) }.
   function render(root, payload, ui, act, now) {
     const items = oldestFirst((payload && payload.items) || [])
     const readOnly = !!(payload && payload.readOnly)

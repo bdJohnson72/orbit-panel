@@ -117,13 +117,8 @@ test('previewBots also takes { state, workers, project } (workers held to 0-4; i
   })
 })
 
-test('decideSend: one bot on or off at a time; the last one off clears the key (off is the default)', () => {
-  let c = mergeConfig({}, { decideSend: { id: 'bot-a', on: true } })
-  assert.deepEqual(c, { decideSend: ['bot-a'] })
-  c = mergeConfig(c, { decideSend: { id: 'bot-b', on: true } })
-  c = mergeConfig(c, { decideSend: { id: 'bot-a', on: false } })
-  assert.deepEqual(c, { decideSend: ['bot-b'] })
-  assert.deepEqual(mergeConfig(c, { decideSend: { id: 'bot-b', on: false } }), {})
-  assert.deepEqual(mergeConfig(c, { decideSend: { id: 'bot-c', on: 'yes' } }), c) // not a boolean: no change
-  assert.deepEqual(mergeConfig(c, { decideSend: null }), {})
+test('decideSend is gone (2026-12-19: every bot gets the choice): a new value is not taken and an old stored one is dropped on the next write', () => {
+  assert.deepEqual(mergeConfig({}, { decideSend: { id: 'bot-a', on: true } }), {})
+  assert.deepEqual(mergeConfig({}, { decideSend: ['bot-a'] }), {})
+  assert.deepEqual(mergeConfig({ decideSend: ['bot-a'], bots: true } as never, { scenery: false }), { bots: true, scenery: false })
 })

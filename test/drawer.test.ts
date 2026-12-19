@@ -17,9 +17,9 @@ const edit = (file: string, from: string, to: string): Mutate => (name, src) => 
 const NOW = 1_000_000
 const q = (prompt: string, options: string[], rec: number | null) => ({ prompt, options, rec })
 const items = () => [
-  { key: 'b1:u1:e1', botId: 'b1', bot: 'Atlas', number: 7, title: 'Garden guide pages', since: NOW - 2 * 86_400_000, send: false, sent: {}, note: null, questions: [q('How should the steps be marked?', ['Number 1 to n', 'No numbers'], 0), q('Copy the tabs now?', ['Copy now', 'After the review'], 1)] },
-  { key: 'b2:u2:e2', botId: 'b2', bot: 'Sage', number: 3, title: 'Lantern settings page', since: NOW - 14 * 60_000, send: true, sent: {}, note: null, questions: [q('Ship behind a flag, or straight to review?', ['Behind a flag', 'Straight to review'], 0)] },
-  { key: 'b3:u3:e3', botId: 'b3', bot: 'Quill', number: 9, title: 'Meter', since: NOW - 60 * 60_000, send: false, sent: {}, note: null, questions: [q('Status bar only, or a panel too?', ['Status bar only', 'Plus a panel'], 1)] }
+  { key: 'b1:u1:e1', botId: 'b1', bot: 'Atlas', number: 7, title: 'Garden guide pages', since: NOW - 2 * 86_400_000, sent: {}, note: null, questions: [q('How should the steps be marked?', ['Number 1 to n', 'No numbers'], 0), q('Copy the tabs now?', ['Copy now', 'After the review'], 1)] },
+  { key: 'b2:u2:e2', botId: 'b2', bot: 'Sage', number: 3, title: 'Lantern settings page', since: NOW - 14 * 60_000, sent: {}, note: null, questions: [q('Ship behind a flag, or straight to review?', ['Behind a flag', 'Straight to review'], 0)] },
+  { key: 'b3:u3:e3', botId: 'b3', bot: 'Quill', number: 9, title: 'Meter', since: NOW - 60 * 60_000, sent: {}, note: null, questions: [q('Status bar only, or a panel too?', ['Status bar only', 'Plus a panel'], 1)] }
 ]
 const snapWith = (decide: unknown) => ({ ...cluttered(), decide, sources: { down: null } })
 
@@ -66,7 +66,7 @@ test('open: the oldest wait is a full card with every option (recommended starre
   assert.deepEqual(rows.map((c) => c.dataset.key), ['b3:u3:e3', 'b2:u2:e2']) // oldest first
   assert.deepEqual(buttons(p, 'choose').map((b) => b.textContent), ['★ Number 1 to n', 'No numbers', 'Copy now', '★ After the review'])
   assert.equal(buttons(p, 'expand').length, 2)
-  assert.match(text(p), /↗ a click opens Atlas's chat/)
+  assert.match(text(p), /→ a click hands your choice to Atlas; you stay where you are/)
   assert.match(text(p), /Atlas/)
   assert.match(text(p), /Garden guide pages/)
   assert.match(text(p), /2d/)
@@ -80,7 +80,7 @@ test('a row\'s button expands it into a full card and sends nothing; the choice 
   assert.equal(chooses(p).length, 0, 'a row must never send')
   const card = inDrawer(p).filter((e) => e.dataset?.card === 'full').map((c) => c.dataset.key)
   assert.ok(card.includes('b2:u2:e2'))
-  assert.match(text(p), /→ a click sends your choice to Sage/)
+  assert.match(text(p), /→ a click hands your choice to Sage; you stay where you are/)
   const opt = buttons(p, 'choose').find((b) => b.dataset.key === 'b2:u2:e2' && b.textContent === '★ Behind a flag')
   await click(opt)
   assert.deepEqual(JSON.parse(JSON.stringify(chooses(p).map(([, d]) => d))), [{ key: 'b2:u2:e2', qi: 0, label: 'Behind a flag' }])
@@ -99,7 +99,7 @@ test('bad control: a row whose button chooses its recommended option sends witho
 
 test('a card after a send: the choice is marked sent with the time, and that question\'s buttons are off', async () => {
   const it = items()
-  it[0] = { ...it[0], send: true, sent: { '0': { label: 'Number 1 to n', at: NOW - 60_000 } } }
+  it[0] = { ...it[0], sent: { '0': { label: 'Number 1 to n', at: NOW - 60_000 } } }
   const p = await open(1920, 1000, undefined, { on: true, items: it, readOnly: false })
   p.key('d')
   assert.match(text(p), /✓ Handed «Number 1 to n» to Atlas at \d\d:\d\d/)
@@ -120,7 +120,8 @@ test('read-only (the AIOS tab): no button that acts, and the card says to answer
   p.key('d')
   assert.equal(buttons(p, 'choose').length, 0)
   assert.match(text(p), /answer in Orca/i)
-  assert.doesNotMatch(text(p), /a click sends/)
+  assert.doesNotMatch(text(p), /a click hands/)
+  assert.equal(buttons(p, 'open').length, 0, 'read-only: no Open chat either')
 })
 
 test('width: 30% of the sky on a 1920 px panel, 320 px at least (1110 px), and the sidebar keeps a 40 px strip of sky', async () => {
@@ -139,32 +140,46 @@ test('width: 30% of the sky on a 1920 px panel, 320 px at least (1110 px), and t
   assert.equal(parseFloat(p.run(`$('decide')`).style.width), 400)
 })
 
-test('gear: sending is turned on per bot; each bot has its own box, off by default (control: a ticked bot sends its id on)', async () => {
+// Answering keeps you where you are (2026-12-19): an option click hands the choice to the bot for every bot, with no opt-in, and never
+// navigates. The card's own "Open chat ↗" is the only thing in the drawer that opens a chat.
+const opens = (p: Panel) => p.posted.filter(([n]) => n === 'orbit.bot.open' || n === 'orbit.focus')
+
+test('an option click hands the choice over and moves nothing: no chat opens, no terminal is focused', async () => {
+  const p = await open()
+  p.key('d')
+  await click(buttons(p, 'choose').find((b) => b.textContent === 'No numbers'))
+  assert.deepEqual(JSON.parse(JSON.stringify(chooses(p).map(([, d]) => d))), [{ key: 'b1:u1:e1', qi: 0, label: 'No numbers' }])
+  assert.equal(opens(p).length, 0)
+})
+
+test('bad control: an option click that also opens the bot\'s chat is caught', async () => {
+  const alsoOpens = edit('decide.js', `b.addEventListener('click', () => act.choose(it, qi, o))`, `b.addEventListener('click', () => (act.open(it), act.choose(it, qi, o)))`)
+  const p = await open(1920, 1000, alsoOpens)
+  p.key('d')
+  await click(buttons(p, 'choose').find((b) => b.textContent === 'No numbers'))
+  assert.equal(chooses(p).length, 1)
+  assert.equal(opens(p).length, 1, 'the mutant navigates, which the test above forbids')
+})
+
+test('"Open chat ↗" on a card opens that bot\'s chat and chooses nothing', async () => {
+  const p = await open()
+  p.key('d')
+  const o = buttons(p, 'open')
+  assert.deepEqual(o.map((b) => [b.textContent, b.dataset.key]), [['Open chat ↗', 'b1:u1:e1']])
+  await click(o[0])
+  assert.deepEqual(JSON.parse(JSON.stringify(opens(p))), [['orbit.bot.open', { id: 'b1' }]])
+  assert.equal(chooses(p).length, 0)
+})
+
+test('gear: no per-bot send boxes and no "send my choice to" section; an old decideSend in the settings changes nothing', async () => {
   const s: any = snapWith({ on: true, items: items(), readOnly: false })
   s.settings = { ...s.settings, bots: true, decideSend: [s.bots[1].id] }
   const p = await loadPanel({ w: 1920, h: 1000, now: NOW })
   await p.snap(s)
   p.run('toggleSettings(true)')
-  const boxes = tree(p.run(`$('settings')`)).filter((e) => e.dataset?.sendBot)
-  assert.equal(boxes.length, s.bots.length)
-  assert.deepEqual(boxes.filter((b) => b.checked).map((b) => b.dataset.sendBot), [s.bots[1].id])
-  const first = boxes.find((b) => b.dataset.sendBot === s.bots[0].id)
-  first.checked = true
-  first.fire('change', {})
-  await new Promise((r) => setImmediate(r))
-  const sent = p.posted.filter(([n]) => n === 'orbit.config.set').map(([, d]) => JSON.parse(JSON.stringify(d)))
-  assert.deepEqual(sent.pop(), { decideSend: { id: s.bots[0].id, on: true } })
-})
-
-test('read-only (the AIOS tab): the gear shows no send boxes either (control above: the plugin shows one per bot)', async () => {
-  const s: any = snapWith({ on: true, items: items(), readOnly: true })
-  s.settings = { ...s.settings, bots: true, decideSend: [] }
-  const p = await loadPanel({ w: 1920, h: 1000, now: NOW })
-  await p.snap(s)
-  p.run('toggleSettings(true)')
   const t = tree(p.run(`$('settings')`))
   assert.equal(t.filter((e) => e.dataset?.sendBot).length, 0)
-  assert.ok(t.some((e) => /set in Orca/i.test(e.textContent ?? '')))
+  assert.ok(!t.some((e) => /send my choice to/i.test(e.textContent ?? '')))
 })
 
 // Outside click (2026-12-19): the drawer closes as easily as it opens. A click anywhere in the panel outside the drawer (and its edge tab)

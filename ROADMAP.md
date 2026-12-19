@@ -1,10 +1,10 @@
 # Orbit roadmap
 
-Published at https://github.com/bdJohnson72/orbit-panel (MIT), latest release v1.3.0. Items below are ideas and open work, in rough order.
+Published at https://github.com/bdJohnson72/orbit-panel (MIT), latest release v1.3.1. Items below are ideas and open work, in rough order.
 
 ## Done
 
-- **1.3.0 "Calm command center"** (2026-12-19): Orbit stays a calm sky and becomes the place where you act on what waits for you. A decide-now drawer on the left of the sky (closed it is a slim amber tab; D toggles it) lists the items your bots marked as waiting on you, oldest first as a full card with its options as buttons. A click opens the bot's chat; tick a bot in the gear panel and the click instead hands your choice to that bot (`orca orchestration send --type handoff`), after reading the item again so a changed question is never answered, and only once per question. A quiet scoreboard in the header (working, waiting, failing; hover to list who, click to filter the sky; a red phrase only when a data source stops answering). A bot that needs you wears a steady amber ring with a dot instead of a red throbbing beacon. A status bar item ("Orbit · 2 to decide") and one batched desktop notification for new waits, the only new access (`notifications:show`). Ideas borrowed, with thanks, from [Regia](https://github.com/cryptosecco/orca-regia-plugin) by cryptosecco (MIT): reading an item again before sending, sending each choice once, and the shape of the message. No Regia code is copied.
+- **1.3.0 "Calm command center"** (2026-12-19): Orbit stays a calm sky and becomes the place where you act on what waits for you. A decide-now drawer on the left of the sky (closed it is a slim amber tab; D toggles it) lists the items your bots marked as waiting on you, oldest first as a full card with its options as buttons. A click on an option hands your choice to the bot (`orca orchestration send --type handoff`), after reading the item again so a changed question is never answered, and only once per question; answering never moves your focus, and each card's "Open chat ↗" is the only control that navigates (1.3.1; 1.3.0 opened the chat unless you ticked the bot in the gear panel). A quiet scoreboard in the header (working, waiting, failing; hover to list who, click to filter the sky; a red phrase only when a data source stops answering). A bot that needs you wears a steady amber ring with a dot instead of a red throbbing beacon. A status bar item ("Orbit · 2 to decide") and one batched desktop notification for new waits, the only new access (`notifications:show`). Ideas borrowed, with thanks, from [Regia](https://github.com/cryptosecco/orca-regia-plugin) by cryptosecco (MIT): reading an item again before sending, sending each choice once, and the shape of the message. No Regia code is copied.
 - **1.2 "Bots belong somewhere"** (2026-12-18, shipped in 1.3.0): a bot bound to projects in Orca's bot settings docks on a short gold arc beside its first bound project, with a dotted gold lane to a second; a bound bot that needs you stays at its dock; the rim holds only unbound bots; a cable now always means work away from home.
 - **1.1.0 "Big sky"** (2026-12-18): the Out-working rail names every worker a bot sent out (one card per project, one row per worker, a click focuses its terminal), docked on a panel 960 px or wider and behind the "Out working · N" button in the sidebar; workers are astronauts with one cable from their bot instead of dots and moons; the system fills a big monitor; the declutter work (parked bots keep apart and inside the panel, labels inside the panel, a quiet rim); and the hover card stays inside the sky. The needs-you tray stays out, so Orbit still needs no `terminal:send`.
 - **No needs-you tray in v1** (2026-12-13): the tray read one reply-line format and one queue-file format, and it was the only reason Orbit asked for `terminal:send` at install. It moved to its own mod; Orbit no longer types into any terminal.
@@ -18,12 +18,15 @@ Published at https://github.com/bdJohnson72/orbit-panel (MIT), latest release v1
 ## Next
 
 - **The rail click when a worker has no terminal pane.** Today such a row only says it has no terminal pane to focus; it should still take you to the worker (its workspace, or its bot's chat).
-- **Worker states richer than "working".** A worker row says working, needs you or done; show more of what the worker is doing.
+- **"Since you left."** Coming back to the panel, a short line of what finished, failed or started waiting while you were away.
+- **Stuck-worker detection.** A worker that has been silent far longer than usual is flagged, so a hung worker does not look like a busy one.
+- **Worker states capped at four** (working, needs you, done, failed), with colour only on blocked and failing; everything else stays grey.
+- **Still sky.** Respect the system's reduce-motion setting everywhere, plus a "still sky" switch that stops all motion whatever the system says.
 - **A host bots read call.** Re-check whether the plugin host now offers one that could replace the `orca` command line tool (see open item 3).
 - **Label size** setting (open item 4).
 - **Light-theme sky** (open item 5).
 - **The tracker summary on hover cards** (not just the key and branch words), as an optional adapter.
-- **Sound cues**: an optional, off by default, soft chime when a bot needs you and a low tone when a worker finishes, so a wall monitor running Orbit can be heard from across the room.
+- **Sound cues**: optional and off by default: one soft chime, once per wait, when something needs you, so a wall monitor running Orbit can be heard from across the room. No worker-finished tone.
 
 ## Platform
 
