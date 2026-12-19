@@ -76,7 +76,7 @@ test('a working CLI: bodies come from the list and each bot\'s chats, and the na
 test('the CLI is missing: an empty ring and a reason, no throw (control: the same call with the CLI present draws bodies)', async () => {
   const f = twoBots()
   const missing = await readBots({ now: NOW, bins: [join(f.dir, 'does-not-exist')] })
-  assert.deepEqual(missing, { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null })
+  assert.deepEqual(missing, { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [] })
   assert.equal((await readBots({ now: NOW, bins: [f.bin] })).bodies.length, 2)
 })
 
@@ -193,4 +193,19 @@ test('a chat that cannot be read is not needs-you: no read, no guess', async () 
   const f = twoBots() // no read-*.json: the fake CLI exits 1
   const r = await readBots({ bins: [f.bin] })
   assert.deepEqual(r.bodies.map((b) => [b.state, b.asked]), [['idle', false], ['idle', false]])
+})
+
+test('execCli hands the input to the command\'s standard input, not its arguments (the one write sends its message body this way)', async () => {
+  const { execCli } = await import('../src/sources.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'orbit-stdin-'))
+  roots.push(dir)
+  const bin = join(dir, 'orca')
+  writeFileSync(bin, `#!${process.execPath}\nconst fs = require('fs'), path = require('path')\nfs.writeFileSync(path.join(__dirname, 'got.json'), JSON.stringify({ args: process.argv.slice(2), stdin: fs.readFileSync(0, 'utf8') }))\nprocess.stdout.write('{}')\n`)
+  chmodSync(bin, 0o755)
+  const r = await execCli(bin, ['orchestration', 'send', '--body-file', '-'], 'Choice: «A»')
+  assert.equal(r.code, 0)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'got.json'), 'utf8')), { args: ['orchestration', 'send', '--body-file', '-'], stdin: 'Choice: «A»' })
+  // control: with no input the command reads an empty stdin and does not hang
+  assert.equal((await execCli(bin, ['bot', 'list'])).code, 0)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'got.json'), 'utf8')).stdin, '')
 })

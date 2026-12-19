@@ -1,4 +1,4 @@
-// Concept 3 in the real panel (helpers/panel-vm.ts): on a big monitor the system fills the left and the "Out working" rail docks on the
+// The rail in the real panel (helpers/panel-vm.ts): on a big monitor the system fills the left and the "Out working" rail docks on the
 // right; in the sidebar the rail waits behind a toggle. Workers are rows in the rail, never astronauts in the sky; the sky shows one cable
 // per busy bot with a count, and a person's own agents sit on the far side of the planet from that cable. Each rule has a bad control.
 import assert from 'node:assert/strict'
@@ -139,7 +139,7 @@ test('sidebar (440 px): the rail waits behind a toggle that names the count, and
 test('the legend names workers, agents and subagent moons in words', () => {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   const t = (/<footer id="legend">([\s\S]*?)<\/footer>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, ' ')
-  for (const w of ['agent', 'subagent moon', 'worker']) assert.ok(t.includes(w), `${w} in ${t}`)
+  for (const w of ['agent', 'subagent moon', 'worker', 'away from home', 'bound to']) assert.ok(t.includes(w), `${w} in ${t}`)
 })
 
 test('no large soft glow stars in the sky (they read as moons at this size)', async () => {

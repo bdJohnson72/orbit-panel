@@ -1,4 +1,4 @@
-// Concept 3 (Designer, picked 2026-12-18): the system fills the left of a big panel and an "Out working" rail on the right names every
+// Orbit 1.1: the system fills the left of a big panel and an "Out working" rail on the right names every
 // worker a bot sent out. panel/rail.js is the pure half (no DOM): which cards, which rows, where each row sits, and how the sky fits.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -42,7 +42,7 @@ test('cables: one per bot, to the drawn planet with most of its live workers, co
   assert.deepEqual(R.cables(bots, (id: string) => id !== 'p:sf'), [{ bot: 'sf', planet: 'p:ops', n: 1 }])
 })
 
-// The sky before concept 3 (orbit.js resize): an ellipse no wider than it is tall, fitted to the short side of the whole panel.
+// The sky before 1.1 (orbit.js resize): an ellipse no wider than it is tall, fitted to the short side of the whole panel.
 const VIEW = 336
 const REACH = 152
 const oldFit = (w: number, h: number) => {

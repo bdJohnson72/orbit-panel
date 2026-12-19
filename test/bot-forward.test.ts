@@ -1,4 +1,4 @@
-// Bot-forward layout (Designer round 3 C): a bot's place comes from its state, its workers are drawn once (since concept 3, 2026-12-18,
+// Bot-forward layout (Designer round 3 C): a bot's place comes from its state, its workers are drawn once (since 1.1,
 // as rows in the rail, with one cable per bot in the sky), and a hidden page still draws a frame. The pure rules run from panel/bots.js; the placement, the dedupe and the glide run
 // in the real panel under node (helpers/panel-vm.ts). Each rule has a bad control: the same check against a copy with the rule removed fails.
 import assert from 'node:assert/strict'
@@ -156,7 +156,7 @@ test('bad control: with every clearing spot at the middle and the bots left out 
 })
 
 test('each worker is drawn once: a row in the rail, not a dot on its planet, a moon on its bot or an astronaut in the sky; plain sessions stay dots', async () => {
-  // concept 3 (2026-12-18): the astronauts moved from the sky to the rail; the sky keeps one cable per bot
+  // since 1.1: the astronauts moved from the sky to the rail; the sky keeps one cable per bot
   const p = await mixPanel()
   const moonletIds = p.run(`S.bodies.filter(b => b.kind === 'moonlet').map(b => b.id)`) as string[]
   assert.ok(!moonletIds.includes('a:b3'), 'the worktree b2 agent is a worker now') // b2's only agent
@@ -359,7 +359,7 @@ test('bad controls: names that keep off only the hub, or labels that ignore plan
   assert.ok(noPlanets.labels > 10, `${noPlanets.labels}`)
 })
 
-// Real Orca shot, 2026-12-16: a bot's astronaut sat on the name of the planet it works by. The astronauts are in the rail now (concept 3);
+// Real Orca shot, 2026-12-16: a bot's astronaut sat on the name of the planet it works by. The astronauts are in the rail now (since 1.1);
 // what sits by the planet is the cable's count badge, on the bot's busy ring, inside the wing span that names already keep off (a rule
 // for the badge alone could not be made to fail at 440, 800 or 1920 px, so there is none; this test guards the outcome).
 async function namesOnBadges(mutate?: (name: string, src: string) => string) {

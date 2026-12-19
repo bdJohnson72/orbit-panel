@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
@@ -10,33 +10,28 @@
   "description": "A calm night-sky view of your Orca agents: a planet per project, a dot per agent, an optional sun in the middle. Anything waiting on you pulses amber.",
   "cover": {
     "path": "assets/cover.jpg",
-    "alt": "Orbit on a big monitor: project planets round a web-app sun, two bots parked by the planets their workers are on, and the Out working rail naming five workers"
+    "alt": "Orbit 1.3 on a big monitor: the decide-now drawer open on the left, the sky of planets and bots, and the Out working rail on the right"
   },
   "screenshots": [
     {
+      "path": "assets/decide.jpg",
+      "alt": "The decide-now drawer: Herald's card with two questions and a recommended option each, and one-line rows for Ledger and Scout",
+      "caption": "Decide now: what your bots wait on you for, oldest first"
+    },
+    {
       "path": "assets/overview.jpg",
-      "alt": "Big monitor: two bots parked by their planets with a cable each, and the rail docked on the right naming their 5 workers, one needing you",
-      "caption": "On a big monitor the Out working rail docks beside the sky and names every worker"
+      "alt": "The whole sky with the drawer closed to a slim amber tab, bots docked by their projects, and the rail naming five workers",
+      "caption": "A calm sky; the drawer stays a slim tab until you open it"
     },
     {
-      "path": "assets/sidebar.jpg",
-      "alt": "Two sidebar views: the sky with an Out working 5 button in the header, and the same panel with the rail opened over the sky",
-      "caption": "In the sidebar the rail waits behind one button"
+      "path": "assets/docked.jpg",
+      "alt": "Scout docked at billing-api, its home project, with its hover card: working 11 minutes, its purpose, its project and five chats",
+      "caption": "A bot bound to a project docks beside it"
     },
     {
-      "path": "assets/bot-card.jpg",
-      "alt": "Hover card for the Scout bot beside the rail: working 11 minutes, its purpose, and its three workers, the long titles ending in an ellipsis",
-      "caption": "A bot's card lists its workers and stays inside the sky"
-    },
-    {
-      "path": "assets/needs-you.jpg",
-      "alt": "Pinned card: Migrate tax tables, blocked, needs you, in billing-api on its own branch",
-      "caption": "Amber means it needs you; the card says what and for how long"
-    },
-    {
-      "path": "assets/planet-zoom.jpg",
-      "alt": "Zoomed into the billing-api planet with Scout parked beside it and the rail still docked",
-      "caption": "Click a planet to zoom into its system"
+      "path": "assets/scoreboard.jpg",
+      "alt": "The scoreboard's 4 waiting count clicked: the sky shows only the two bots and agents that wait on you",
+      "caption": "Click a count in the scoreboard to show only those"
     }
   ],
   "engines": { "orca": ">=1.4.259" },
@@ -46,6 +41,9 @@
   "contributes": {
     "panels": [
       { "id": "orbit", "title": "Orbit", "icon": "globe", "entry": "panel/index.html" }
+    ],
+    "statusBarItems": [
+      { "id": "decide", "text": "Orbit", "icon": "globe", "tone": "neutral", "tooltip": "Orbit: what waits on you" }
     ],
     "events": [
       { "on": "agent.status.changed" },
@@ -57,6 +55,7 @@
     { "kind": "agent:read" },
     { "kind": "workspace:read" },
     { "kind": "workspace:write" },
+    { "kind": "notifications:show" },
     { "kind": "storage:own" }
   ]
 }

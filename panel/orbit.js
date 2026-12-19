@@ -79,7 +79,7 @@ const S = {
   glideScale: new Map(), // bot id -> its drawn scale, easing to PARK_SCALE and back
   clearR: 0,
   aroundR: 27,
-  // Concept 3 (rail.js): the system's box is the canvas less the docked rail on the right; cx is its middle on screen
+  // The rail (rail.js): the system's box is the canvas less the docked rail on the right; cx is its middle on screen
   railOn: false, // the bot ring is on, so there is a rail
   docked: false,
   railW: 0,
@@ -100,7 +100,7 @@ const BOT_STATE = { 'needs-you': 'needs you', working: 'working', idle: 'idle', 
 const SUB_T = 24 // seconds a lap (the fastest thing in the sky, so it reads as busy; a still sky leaves them where they are)
 const SUB_FADE_MS = 90 * 1000 // src/subagents.ts FINISHED_SHOW_MS
 const SUB_MAX_DRAWN = 8 // more than this draws 8 and the card says how many
-// A bot's workers (concept 3): one cable from the bot to its planet with a count badge; the rail draws each worker as an astronaut
+// A bot's workers (since 1.1): one cable from the bot to its planet with a count badge; the rail draws each worker as an astronaut
 // (bots.js drawAstronaut) at RAIL_ASTRO px. ASTRO_PX is the room a parked bot leaves between itself and its planet for the cable.
 const ASTRO_PX = 16
 const RAIL_ASTRO = 26
@@ -117,7 +117,8 @@ const COL = {
   fg1: [233, 238, 248],
   fg2: [152, 164, 189],
   line: [150, 180, 255],
-  lilac: [190, 168, 250]
+  lilac: [190, 168, 250],
+  gold: [255, 214, 150] // a bot's home (Orbit 1.2): its dock arc, the lane to a second bound project, its name, the rail's "home of"
 }
 const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'
 const mixc = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
@@ -393,7 +394,7 @@ function buildBackdrop() {
   })
   const far = starLayer(Math.round(260 * area), 0.3, 0.6, 0.2, 0.45, 14, 31, COL.cyan)
   const mid = starLayer(Math.round(80 * area), 0.6, 1.05, 0.4, 0.75, 30, 32, COL.lilac)
-  // No near layer of large soft glow stars any more (concept 3, 2026-12-18): on a big monitor they read as moons.
+  // No near layer of large soft glow stars any more (since 1.1): on a big monitor they read as moons.
   back = { bg, far, mid, twinkle: OrbitScenery.twinkleStars(W + 60, H + 60, rng) }
 }
 
@@ -510,16 +511,22 @@ function layout(snap) {
 
   // Orca bots (the `bots` setting): stations and satellites on one ring outside the bezel, apart from the planets. snap.bots is
   // missing while the worker and the panel are on different versions, and empty when the setting is off: then nothing is added.
-  const botPlan = OrbitBots.planBots(snap.bots, REACH, hash)
+  // Orbit 1.2 ("Docked at home"): a bot's home is its first bound project the sky draws (the worker names each one's body,
+  // null when hidden or unchecked); it docks there and keeps no rim seat. Its other drawn bound projects get a dotted gold lane.
+  const drawnHome = (id) => !!id && (id === 'sun' ? !noSun : !!S.byId.get(id) && S.byId.get(id).kind === 'planet')
+  const boundTo = (x) => [...new Set((Array.isArray(x.projects) ? x.projects : []).map((q) => q && q.planet).filter(drawnHome))]
+  const homeOf = (x) => boundTo(x)[0] || null
+  const botPlan = OrbitBots.planBots(snap.bots, REACH, hash, homeOf)
   const botById = new Map((snap.bots || []).map((x) => [x.id, x]))
   // Each bot's place comes from its state (bots.js placeOf): the outer ring (orbitR, T, phase0 below), the clearing, round it, or parked
-  // by a planet; place() puts it there each frame. Its workers are not drawn in the sky (concept 3): one cable runs from it to the planet
+  // by a planet; place() puts it there each frame. Its workers are not drawn in the sky (since 1.1): one cable runs from it to the planet
   // it parks by, with how many it has out, and the rail names each worker (rail.js).
   S.clearR = noSun ? 0 : Math.max(sunSize, sunPlan.outerR) + 8 // the least distance from the middle a bot in the clearing keeps
   S.aroundR = Math.max(OrbitBots.AROUND_R, S.clearR + 22)
   for (const it of botPlan.items) {
     const bot = botById.get(it.id)
-    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: 1, bot, name: bot.name, orbitR: it.orbitR, T: it.T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
+    const bound = boundTo(bot)
+    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: 1, bot, name: bot.name, home: bound[0] || null, lanes: bound.slice(1), orbitR: it.orbitR, T: it.T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
   }
   const drawn = (id) => {
     const at = id === 'sun' ? (noSun ? null : sun) : S.byId.get(id)
@@ -577,7 +584,7 @@ function place(dt) {
   }
   const bots = S.bodies.filter((b) => b.kind === 'bot')
   const inner = []
-  const byPlace = (k) => bots.filter((b) => OrbitBots.placeOf(b.bot) === k)
+  const byPlace = (k) => bots.filter((b) => OrbitBots.placeOf(b.bot, b.home) === k)
   const centre = byPlace('clearing')
   const u = sxOf()
   const keepB = (b) => OrbitBots.keepOf(b.bot.kind, b.botSize, u)
@@ -603,15 +610,19 @@ function place(dt) {
   const scr = (x, y) => [S.cx + x * S.sx, S.h / 2 + OrbitTilt.project(0, y, S.tilt).y * S.sy]
   const parked = [] // [screen x, screen y, drawn reach in px] of the bots parked so far this frame
   for (const b of bots) {
-    const where = OrbitBots.placeOf(b.bot)
+    const where = OrbitBots.placeOf(b.bot, b.home)
     if (where === 'clearing' || where === 'around') continue
-    const p = where === 'parked' ? S.byId.get(OrbitBots.parkPlanet(b.bot)) : null
+    const p = where === 'parked' ? S.byId.get(OrbitBots.parkPlanet(b.bot)) : where === 'docked' ? S.byId.get(b.home) : null
     if (p) {
-      const reach = b.hit0 * OrbitBots.PARK_SCALE
-      const room = OrbitBots.PARK_GAP + cableRoom(b, p, u) // its cable and count badge run in the open between it and the planet
+      // a docked bot at rest is drawn smaller; docked and busy (its halo and pill on the dock), or parked, at PARK_SCALE
+      const scale = where === 'docked' && !OrbitBots.isBusy(b.bot.state) && OrbitBots.liveAstronauts(b.bot).length === 0 ? OrbitBots.DOCK_SCALE : OrbitBots.PARK_SCALE
+      const reach = b.hit0 * scale
       // its whole drawing (wings, and the halo while busy), measured unzoomed so a zoom does not move it round
-      const ext = OrbitBots.drawnReachOf(b.bot.kind, b.botSize * OrbitBots.PARK_SCALE, S.sx, OrbitBots.isBusy(b.bot.state)) * S.sx
-      const wings = OrbitBots.spanOf(b.bot.kind, b.botSize * OrbitBots.PARK_SCALE) * S.sx
+      const ext = OrbitBots.drawnReachOf(b.bot.kind, b.botSize * scale, S.sx, OrbitBots.isBusy(b.bot.state)) * S.sx
+      // parked: its cable and count badge run in the open between it and the planet. Docked: no cable runs to its home (a cable means work
+      // away), so it sits close, its drawing just clear of the planet.
+      const room = OrbitBots.PARK_GAP + (where === 'docked' ? Math.max(0, ext / S.sx - reach) : cableRoom(b, p, u))
+      const wings = OrbitBots.spanOf(b.bot.kind, b.botSize * scale) * S.sx
       const others = planets.filter((q) => q !== p).map((q) => [...scr(q.x, q.y), q.size * S.sx])
       // first the panel's edge, then another parked bot, must be clear (PARK_HARD ranks a spot that fails one behind every spot that
       // does not); a planet under its wings is the least fault
@@ -626,7 +637,7 @@ function place(dt) {
       }
       const at = OrbitBots.parkSpot({ x: p.x, y: p.y, r: p.size }, reach, over, room)
       parked.push([...scr(at.x, at.y), ext])
-      setBot(b, 'park:' + p.id, at, OrbitBots.PARK_SCALE, dt)
+      setBot(b, (where === 'docked' ? 'dock:' : 'park:') + p.id, at, scale, dt)
     } else {
       const ang = b.phase0 + (S.reduced ? 0 : (TAU * S.t) / b.T)
       setBot(b, 'rim', { x: sun.x + Math.cos(ang) * b.orbitR, y: sun.y + Math.sin(ang) * b.orbitR }, OrbitBots.RIM_SCALE, dt)
@@ -876,6 +887,7 @@ function render(t) {
   S.botLabs = botLabs // where they went this frame (tests read it)
   // each cable's count badge: bot labels and planet names keep off it
   const cableAt = cableSpots()
+  const dockAt = dockSpots()
   const badgeBoxes = cableAt.map((c) => [c.bx - BADGE_R - 2, c.by - BADGE_R - 2, 2 * BADGE_R + 4, 2 * BADGE_R + 4])
   {
     const placed = []
@@ -891,16 +903,18 @@ function render(t) {
       const nSub = OrbitBots.moonSubs(b.bot).filter((x) => x.state === 'working').length // a worker drawn as an astronaut is not counted twice
       const nAstro = OrbitBots.liveAstronauts(b.bot).length
       const busy = b.bot.state === 'working' || b.bot.state === 'needs-you'
-      if (!busy && !nSub && !nAstro) continue
+      const dock = b.where === 'dock' // a docked bot's label is gold: its pill's rim while busy, its plain name at rest
+      const plain = !busy && !nSub && !nAstro
+      if (plain && !dock) continue
       // an idle bot whose workers or subagents still run is labelled in the working colour: its turn is over, its work is not
       const st = busy ? b.bot.state : 'working'
       const need = st === 'needs-you'
       const subTxt = nSub + (nSub === 1 ? ' subagent' : ' subagents')
       const head = b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name
-      const txt = busy ? head + ' · ' + (need ? 'needs you' : 'working') + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : nSub ? head + ' · ' + subTxt + ' working' : head + ' · ' + nAstro + (nAstro === 1 ? ' worker' : ' workers') + ' out'
-      g.font = '600 ' + FONT_BOT + 'px ' + SANS // set only when a label is placed: a sky with no busy bot draws exactly as before
+      const txt = plain ? head : busy ? head + ' · ' + (need ? 'needs you' : 'working') + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : nSub ? head + ' · ' + subTxt + ' working' : head + ' · ' + nAstro + (nAstro === 1 ? ' worker' : ' workers') + ' out'
+      g.font = (plain ? '500 ' : '600 ') + FONT_BOT + 'px ' + SANS // set only when a label is placed: a sky with no busy bot draws exactly as before
       const tw = g.measureText(txt).width
-      const pw = tw + 16
+      const pw = tw + (plain ? 4 : 16)
       const ph = FONT_BOT + 9
       const cx = scrX(b.x)
       const below = scrY(b.y) + rpx(b.size) * 1.9 + FONT_BOT + 4
@@ -931,7 +945,7 @@ function render(t) {
       const x = at[0]
       const y = at[1]
       placed.push(rectAt(at))
-      botLabs.set(b.id, { txt, x, y, pw, ph, need, col: OrbitBots.BEAM[st], al: dimmed(b) })
+      botLabs.set(b.id, { txt, x, y, pw, ph, need, col: dock && !need ? COL.gold : OrbitBots.BEAM[st], al: dimmed(b), dock, plain })
     }
   }
   // Planet names: a busy planet's name always shows; an idle one's shows when it does not land on a name already placed (the sun's,
@@ -1076,7 +1090,7 @@ function render(t) {
     OrbitBots.drawBot(g, { x, y, u: sxOf() * (b.scale || 1), kind: b.bot.kind, state: b.bot.state, chats: b.bot.chats, alpha: dimmed(b), pulse, t: S.t, still, light: Math.atan2(sy0 - y, sx0 - x), make: makeCanvas, dpr: S.dpr })
     drawSubs(x, y, Math.max(10, rpx(b.size) * 1.25), OrbitBots.moonSubs(b.bot), dimmed(b), (hash(b.id) % 100) / 16) // its workers are astronauts, not moons
   }
-  // A busy bot's cable (concept 3): one lilac line from its hull to its planet's edge, with a badge on it that says how many workers it
+  // A busy bot's cable (since 1.1): one lilac line from its hull to its planet's edge, with a badge on it that says how many workers it
   // has out (rail.js cables). The rail names them. Drawn after the bodies' planets and before the bots, so the bot sits on its end.
   const drawCables = () => {
     for (const c of cableAt) {
@@ -1087,6 +1101,34 @@ function render(t) {
       g.moveTo(c.hx, c.hy)
       g.lineTo(c.px, c.py)
       g.stroke()
+    }
+  }
+  // Orbit 1.2: each docked bot sits on a short gold arc round its home planet (an arc of the circle it docks on), and a dotted
+  // gold lane runs from it to each other bound project the sky draws, with a small gold dot where it lands. Drawn with the cables.
+  const drawDocks = () => {
+    for (const d of dockAt) {
+      const al = dimmed(d.o)
+      g.strokeStyle = rgba(COL.gold, 0.62 * al)
+      g.lineWidth = 1.8
+      g.beginPath()
+      g.arc(d.px, d.py, d.r, d.a - DOCK_ARC, d.a + DOCK_ARC)
+      g.stroke()
+      for (const l of d.lanes) {
+        g.save()
+        g.setLineDash([2 * u + 1, 5 * u + 2])
+        g.lineCap = 'round'
+        g.strokeStyle = rgba(COL.gold, 0.42 * al)
+        g.lineWidth = 1.6 * u + 0.3
+        g.beginPath()
+        g.moveTo(d.x, d.y)
+        g.lineTo(l.x, l.y)
+        g.stroke()
+        g.restore()
+        g.fillStyle = rgba(COL.gold, 0.72 * al)
+        g.beginPath()
+        g.arc(l.x, l.y, 2.4 * u + 0.6, 0, TAU)
+        g.fill()
+      }
     }
   }
   // the count badges go over the bots (a station's wheel would cover one on its ring) and under every label
@@ -1108,7 +1150,7 @@ function render(t) {
       g.textBaseline = 'alphabetic'
     }
   }
-  // The clearing: while a bot needs you it sits in the middle of the sky, on a faint red-tinged clearing. None there: empty sky.
+  // The clearing: while a bot needs you it sits in the middle of the sky, on a faint amber clearing (Orbit 1.3: calm, no red). None there: empty sky.
   const drawClearing = () => {
     const there = S.bodies.filter((b) => b.kind === 'bot' && b.where === 'clearing')
     if (!there.length) return
@@ -1116,9 +1158,9 @@ function render(t) {
     for (const b of there) r = Math.max(r, Math.hypot(scrX(b.x) - sx0, scrY(b.y) - sy0) + rpx(OrbitBots.keepOf(b.bot.kind, b.botSize, sxOf())) * 2.2)
     r = Math.max(r, rpx(24))
     const cg = g.createRadialGradient(sx0, sy0, 0, sx0, sy0, r)
-    cg.addColorStop(0, 'rgba(255,72,92,' + 0.13 * (z ? 0.35 : 1) + ')')
-    cg.addColorStop(0.55, 'rgba(255,72,92,' + 0.07 * (z ? 0.35 : 1) + ')')
-    cg.addColorStop(1, 'rgba(255,72,92,0)')
+    cg.addColorStop(0, 'rgba(255,184,92,' + 0.08 * (z ? 0.35 : 1) + ')')
+    cg.addColorStop(0.55, 'rgba(255,184,92,' + 0.04 * (z ? 0.35 : 1) + ')')
+    cg.addColorStop(1, 'rgba(255,184,92,0)')
     g.fillStyle = cg
     g.beginPath()
     g.arc(sx0, sy0, r, 0, TAU)
@@ -1129,6 +1171,15 @@ function render(t) {
   const drawBotLabel = (b) => {
     const L = botLabs.get(b.id)
     if (!L) return
+    if (L.plain) {
+      // a docked bot at rest: its name in gold, no pill
+      g.font = '500 ' + FONT_BOT + 'px ' + SANS
+      g.textAlign = 'center'
+      g.textBaseline = 'alphabetic'
+      g.fillStyle = rgba(COL.gold, 0.88 * L.al)
+      g.fillText(L.txt, L.x, L.y + 1)
+      return
+    }
     g.font = '600 ' + FONT_BOT + 'px ' + SANS
     g.fillStyle = 'rgba(6,8,20,' + 0.82 * L.al + ')'
     g.strokeStyle = rgba(L.col, (L.need ? 0.6 + 0.4 * pulse : 0.85) * L.al)
@@ -1184,6 +1235,7 @@ function render(t) {
     drawLinks()
     drawClearing()
     bodies.filter((b) => b.kind === 'planet').forEach(drawBody)
+    drawDocks()
     drawCables()
     for (const kind of ['moonlet', 'bot']) bodies.filter((b) => b.kind === kind).forEach(drawBody)
     drawBadges()
@@ -1192,6 +1244,7 @@ function render(t) {
     drawLinks()
     // the cables lie on the plane under every body (a nearer planet covers one, as it covers an orbit), then the bodies far to near; a
     // stable sort keeps the kind order (planet, agent, bot) among bodies at one depth
+    drawDocks()
     drawCables()
     const order = { sun: 0, planet: 1, moonlet: 2, bot: 3 }
     const list = S.bodies.filter((b) => b.kind in order).sort((p, q) => order[p.kind] - order[q.kind])
@@ -1234,6 +1287,34 @@ function render(t) {
     g.arc(scrX(hit.x), scrY(hit.y), Math.max(5, rpx(hit.size) + 3), 0, TAU)
     g.stroke()
   }
+}
+// Where each docked bot's arc and lanes go on screen this frame (Orbit 1.2): the arc is centred on its home planet through the bot,
+// DOCK_ARC either side of it; each lane runs from the bot to the edge of another bound planet. Kept on S.dockAt for the tests.
+const DOCK_ARC = 0.62
+function dockSpots() {
+  const out = []
+  for (const o of S.bodies) {
+    if (o.kind !== 'bot' || o.where !== 'dock') continue
+    const p = S.byId.get(o.home)
+    if (!p) continue
+    const x = scrX(o.x)
+    const y = scrY(o.y)
+    const px = scrX(p.x)
+    const py = scrY(p.y)
+    const lanes = []
+    for (const id of o.lanes || []) {
+      const q = S.byId.get(id)
+      if (!q) continue
+      const qx = scrX(q.x)
+      const qy = scrY(q.y)
+      const len = Math.hypot(qx - x, qy - y) || 1
+      const edge = rpx(q.size) + 6
+      lanes.push({ planet: id, x: qx - ((qx - x) / len) * edge, y: qy - ((qy - y) / len) * edge })
+    }
+    out.push({ bot: o.bot.id, planet: o.home, o, x, y, px, py, r: Math.hypot(x - px, y - py), a: Math.atan2(y - py, x - px), lanes })
+  }
+  S.dockAt = out
+  return out
 }
 // Where each cable runs on screen this frame: from the bot's hull (the wheel's rim, or the satellite's box) to its planet's edge, and its
 // count badge on the bot's busy ring. Kept on S.cableAt for the tests.
@@ -1413,7 +1494,7 @@ function cardHtml(b) {
     else if (x.state !== 'paused') st += x.lastActivityAt ? ' · last message <span data-clock="' + x.lastActivityAt + '">' + fmtClock(x.lastActivityAt) + '</span> ago' : ' · no chat activity yet'
     const n = x.chats
     const note = b.pinNote ? b.pinNote : x.chat ? 'Click to open its chat.' : 'No open chat to show.'
-    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + x.state + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl>' + subsHtml(x.subs) + '<div class="note">' + esc(note) + '</div>'
+    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + x.state + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('projects', (x.projects || []).map((q) => (q.name || 'a removed project') + (q.planet ? '' : ' (not in the sky)')).join(', ')) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl>' + subsHtml(x.subs) + '<div class="note">' + esc(note) + '</div>'
   }
   if (b.kind === 'ring') {
     const n = b.agents
@@ -1572,6 +1653,10 @@ function zoom(id) {
 }
 $('back').addEventListener('click', () => zoom(null))
 addEventListener('keydown', (e) => {
+  const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')
+  if ((e.key === 'd' || e.key === 'D') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) return toggleDecide()
+  if (e.key === 'Escape' && S.decideOpen) return toggleDecide(false)
+  if (e.key === 'Escape' && S.onlyKind) return filterSky(null)
   if (e.key === 'Escape' && S.settingsOpen) return toggleSettings(false)
   if (e.key === 'Escape') return S.pinnedId ? unpin() : S.zoomId && zoom(null)
 })
@@ -1689,6 +1774,21 @@ function renderSettings() {
   SET.scenery.checked = st.scenery !== false
   SET.bots.checked = !!st.bots
   SET.botsNote.textContent = st.bots ? st.botsNote || 'Reading the bots…' : ''
+  const on = new Set(st.decideSend || [])
+  const list = SET.sendList
+  const readOnly = !!(S.raw && S.raw.decide && S.raw.decide.readOnly) // the AIOS tab: never offer to send
+  const kids = ((!readOnly && st.bots && S.raw && S.raw.bots) || []).map((b) => {
+    const lab = el('label', 'set-check')
+    const c = el('input', '', null, lab)
+    c.type = 'checkbox'
+    c.checked = on.has(b.id)
+    c.dataset.sendBot = b.id
+    c.addEventListener('change', () => sendConfig({ decideSend: { id: b.id, on: c.checked } }))
+    el('span', '', b.name, lab)
+    return lab
+  })
+  if (!kids.length) kids.push(el('p', 'set-hint', readOnly ? 'Set in Orca: this view only shows what waits.' : 'Turn on the bots above to choose.'))
+  if (list.replaceChildren) list.replaceChildren(...kids)
   const shown = rows.filter((r) => r.shown).length
   SET.count.textContent = shown + ' of ' + rows.length + ' shown'
 }
@@ -1823,9 +1923,14 @@ function buildSettings(rows) {
   bots.type = 'checkbox'
   bots.addEventListener('change', () => sendConfig({ bots: bots.checked }))
   el('span', '', 'Show Orca bots', blab)
-  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. It asks the orca command line tool every 45 seconds or so; with no tool, the ring stays empty. A working bot gets a bright ring, ripples and a label with how long; one waiting on you turns red and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
+  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. It asks the orca command line tool every 45 seconds or so; with no tool, the ring stays empty. A working bot gets a bright ring, ripples and a label with how long; one waiting on you wears a steady amber ring and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
   SET.botsNote = el('p', 'set-msg', '', sb)
   SET.bots = bots
+  // Orbit 1.3: what a click on a decide-now card does, per bot. Off (the default): it opens the bot's chat. On: it sends the choice to
+  // the bot as a handoff on its item (it wakes the bot), after reading the item again, once.
+  el('h3', 'set-h', 'Decide now: send my choice to', sb)
+  el('p', 'set-hint', 'A ticked bot gets your click as a message (the item, the question, the option and the time), sent once, after Orbit reads the item again. An unticked bot: a click opens its chat. Orbit never types into a terminal.', sb)
+  SET.sendList = el('div', 'set-list', null, sb)
 
   // plugin
   const sg = el('div', 'set-sec', null, body)
@@ -1850,7 +1955,7 @@ function buildSettings(rows) {
   body.scrollTop = keepScroll
 }
 
-// ---------------------------------------------------------------- the Out-working rail (concept 3, rail.js)
+// ---------------------------------------------------------------- the Out-working rail (rail.js)
 // One card per project with workers out: a small planet in its own colours, the project's name, which bots sent them and for how long,
 // then one row per worker: an astronaut in its state colour, the task name and the state. A click on a row focuses that worker's terminal
 // (orbit.focus, as a click on an agent dot). Docked on the right of a big panel; in the sidebar it opens over the sky from the header.
@@ -1925,9 +2030,21 @@ function renderRail() {
     const h = document.createElement('h4')
     h.textContent = c.name
     card.appendChild(h)
+    // "home of <bot>" in gold for a bot bound to this planet (Orbit 1.2), "from <bot>" for the rest, then how long
     const from = document.createElement('div')
     from.className = 'from'
-    from.textContent = 'from ' + c.bots.join(', ') + (c.since ? ' · working ' + fmtClock(c.since) : ' · done')
+    const home = c.home || []
+    const away = c.bots.filter((n) => !home.includes(n))
+    const part = (text, cls) => {
+      const s = document.createElement('span')
+      if (cls) s.className = cls
+      s.textContent = text
+      from.appendChild(s)
+    }
+    if (home.length) part('home of ' + home.join(', '), 'home')
+    if (home.length && away.length) part(' · ')
+    if (away.length) part('from ' + away.join(', '))
+    part(c.since ? ' · working ' + fmtClock(c.since) : ' · done')
     card.appendChild(from)
     c.workers.forEach((w, i) => {
       const row = document.createElement('button')
@@ -1987,7 +2104,7 @@ railBtn.addEventListener('click', () => {
 function announce(snap) {
   const planets = snap.planets.length // every planet drawn, busy or idle
   // D21: the count is the dots on screen (one per agent) plus the sun's agent when it runs, never a second source
-  // A bot's worker is no agent dot (concept 3): it is counted as a worker out, and named in the rail.
+  // A bot's worker is no agent dot (since 1.1): it is counted as a worker out, and named in the rail.
   const agents = S.bodies.filter((b) => b.kind === 'moonlet').length + (snap.sunAgent ? 1 : 0)
   const out = OrbitRail.workersOut(S.rail || [])
   const st = $('status')
@@ -1999,7 +2116,129 @@ function announce(snap) {
   $('sr').textContent = st.textContent + (empty ? '. ' + $('empty').textContent : '')
 }
 
-function apply(snap) {
+// ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3; panel/decide.js draws it)
+// Closed: a slim amber edge tab on the left of the sky with the count, no glow and no pulse. D or a click toggles it. Open: about 30% of
+// the sky wide on a big panel, never under DECIDE_MIN_W (the sidebar keeps a 40 px strip of sky), as tall as its content.
+const decideUi = { expanded: new Set(), busy: null, msg: {} }
+const DECIDE_MIN_W = 320 // 30% of a 1110 px panel's sky is too narrow for a card's buttons
+const decideItems = () => (S.snap && S.snap.decide && S.snap.decide.on !== false && S.snap.decide.items) || []
+function toggleDecide(open) {
+  const want = open === undefined ? !S.decideOpen : !!open
+  S.decideOpen = want && decideItems().length > 0
+  renderDecide()
+}
+function renderDecide() {
+  const items = decideItems()
+  const tab = $('decide-tab')
+  const box = $('decide')
+  if (!items.length) S.decideOpen = false
+  tab.hidden = !items.length || !!S.decideOpen
+  $('decide-n').textContent = String(items.length)
+  tab.setAttribute('aria-expanded', S.decideOpen ? 'true' : 'false')
+  box.hidden = !S.decideOpen
+  if (!S.decideOpen) return
+  const live = new Set(items.map((i) => i.key))
+  for (const k of [...decideUi.expanded]) if (!live.has(k)) decideUi.expanded.delete(k)
+  const sky = S.docked ? S.sw : S.w
+  const room = Math.max(0, sky - 40) // a strip of sky always shows beside the drawer
+  box.style.width = Math.round(S.w >= OrbitRail.RAIL_MIN || S.docked ? Math.min(room, Math.max(DECIDE_MIN_W, sky * 0.3)) : room) + 'px'
+  OrbitDecide.render(box, S.snap.decide, decideUi, {
+    close: () => toggleDecide(false),
+    expand: (it) => {
+      decideUi.expanded.add(it.key)
+      renderDecide()
+    },
+    choose: async (it, qi, label) => {
+      if (S.snap.decide.readOnly || decideUi.busy) return
+      decideUi.busy = it.key
+      decideUi.msg[it.key] = it.send ? 'Reading the item again…' : ''
+      renderDecide()
+      try {
+        const r = await orca.plugin.request('orbit.decide.choose', { key: it.key, qi, label })
+        decideUi.msg[it.key] = r && r.mode === 'opened' ? '' : (r && r.message) || ''
+      } catch (e) {
+        decideUi.msg[it.key] = 'Nothing was sent: ' + (e.message || e.code || 'the worker did not answer') + '.'
+      }
+      decideUi.busy = null
+      renderDecide()
+    }
+  }, Date.now())
+}
+$('decide-tab').addEventListener('click', () => toggleDecide(true))
+// A pointer press anywhere outside the open drawer (and its edge tab) closes it. That press's click is swallowed in the capture phase,
+// so the click that closes never also opens a bot's chat, focuses a terminal or presses a button: a stray close does not act.
+let decideSwallow = false
+addEventListener('pointerdown', (ev) => {
+  decideSwallow = false
+  if (!S.decideOpen || ev.button > 0) return
+  if ($('decide').contains(ev.target) || $('decide-tab').contains(ev.target)) return
+  decideSwallow = true
+  toggleDecide(false)
+}, true)
+// a press that ends in a drag has no click: drop the flag once the release is done, so a later keyboard click is not eaten
+addEventListener('pointerup', () => decideSwallow && setTimeout(() => (decideSwallow = false), 0), true)
+addEventListener('click', (ev) => {
+  if (!decideSwallow) return
+  decideSwallow = false
+  ev.stopPropagation()
+  ev.preventDefault()
+}, true)
+
+// ---------------------------------------------------------------- the scoreboard (Orbit 1.3; panel/score.js counts)
+// One quiet line, right-aligned in the header: counts in grey, only the dots coloured. Hover a count to list who; click it to show only
+// them in the sky (click again, or Esc, to show everyone). A red phrase shows only when a data source stops answering (snapshot.sources).
+const SCORE_KINDS = ['working', 'waiting', 'failing']
+function renderScore(raw) {
+  S.who = OrbitScore.who(raw)
+  for (const k of SCORE_KINDS) {
+    const b = $('score-' + k)
+    const n = S.who[k].length
+    b.textContent = n + ' ' + k
+    b.classList.toggle('some', n > 0)
+    b.classList.toggle('on', S.onlyKind === k)
+    b.setAttribute('aria-pressed', S.onlyKind === k ? 'true' : 'false')
+    b.title = n ? (S.onlyKind === k ? 'Click to show everyone' : 'Click to show only these in the sky') : 'None ' + k
+  }
+  const down = raw.sources && raw.sources.down
+  $('score-down').hidden = !down
+  $('score-down').textContent = down || ''
+}
+function showScoreList(kind) {
+  const list = $('score-list')
+  const rows = (S.who && S.who[kind]) || []
+  if (!rows.length) return hideScoreList()
+  const kids = [el('div', 'score-list-head', kind === 'waiting' ? 'Waiting on you' : kind === 'failing' ? 'Failed' : 'Working')]
+  for (const r of rows.slice(0, 12)) kids.push(el('div', 'score-list-row', r.label))
+  if (rows.length > 12) kids.push(el('div', 'score-list-more', '+' + (rows.length - 12) + ' more'))
+  kids.push(el('div', 'score-list-hint', S.onlyKind === kind ? 'click: show everyone' : 'click: show only these in the sky'))
+  if (list.replaceChildren) list.replaceChildren(...kids)
+  list.hidden = false
+}
+function hideScoreList() {
+  $('score-list').hidden = true
+}
+function filterSky(kind) {
+  S.onlyKind = S.onlyKind === kind || !kind ? null : kind
+  if (S.raw) apply(S.raw)
+}
+for (const k of SCORE_KINDS) {
+  const b = $('score-' + k)
+  b.addEventListener('mouseenter', () => showScoreList(k))
+  b.addEventListener('focus', () => showScoreList(k))
+  b.addEventListener('mouseleave', hideScoreList)
+  b.addEventListener('blur', hideScoreList)
+  b.addEventListener('click', () => {
+    if (!(S.who && S.who[k].length) && S.onlyKind !== k) return
+    filterSky(k)
+    showScoreList(k)
+  })
+}
+
+function apply(raw) {
+  S.raw = raw
+  renderScore(raw)
+  if (S.onlyKind && !S.who[S.onlyKind].length) S.onlyKind = null // nobody left to show: everyone again
+  const snap = S.onlyKind ? OrbitScore.only(raw, new Set(S.who[S.onlyKind].map((r) => r.key))) : raw
   const hoverId = S.hoverId
   const pinned = S.pinnedId
   S.snap = snap
@@ -2022,6 +2261,7 @@ function apply(snap) {
   if (keep) showCard(keep, !!S.pinnedId)
   else hideCard()
   applyHold()
+  renderDecide()
   renderSettings()
   kick()
 }

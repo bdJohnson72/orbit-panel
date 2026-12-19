@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0 "Calm command center" (2026-12-19)
+
+This release also carries 1.2 "Bots belong somewhere", which was not published on its own.
+
+New in 1.3:
+
+- **Decide now.** With "Show Orca bots" on, the items your bots marked as waiting on you sit in a drawer on the left of the sky. Closed, it is a slim amber tab with the count (no glow, no pulse); click it or press D to open, D or Esc to close, and a click outside closes it without doing anything else. The oldest wait is a full card with each question's options as buttons (★ = recommended); every other wait is a one-line row whose button only opens it into a card.
+- **Your choice goes to the bot, only if you say so.** By default a click opens the bot's chat. Tick a bot under "Decide now: send my choice to" in the gear panel and a click instead reads the item again and, only if the same question still waits with that option in the same place, hands your choice to the bot as an Orca handoff (`orca orchestration send --type handoff --item <n>`, body on standard input), which wakes the bot in the chat that owns the item. Each question is sent once, across clicks, panels and restarts; a failed send can be tried again.
+- **A quiet scoreboard** in the header: working, waiting and failing counts in grey with only the dots coloured. Hover a count to list who; click it to show only them in the sky. A red phrase appears only when a data source stops answering.
+- **A bot that needs you wears a steady amber ring with a small dot**, instead of a red throbbing beacon.
+- **Status bar and notifications.** A status bar item says "Orbit · 2 to decide" while something waits. New waits are batched into one desktop notification a minute at most, and a wait is told once, ever.
+- **Credit.** The read-again and send-once rules and the message's shape follow [Regia](https://github.com/cryptosecco/orca-regia-plugin) by cryptosecco (MIT). No Regia code is copied.
+
+New in 1.2:
+
+- **Docked at home.** A bot you bound to projects in Orca's bot settings leaves the rim and docks on a short gold arc beside its first bound project, with a dotted gold lane to a second. A bound bot that needs you stays at its dock with its amber pill. The rim holds only unbound bots, and a cable now always means work away from home. The binding is read from each bot's `bot.json` (`skillProjects`); only the bot id and that list are kept.
+
+Access: one new capability, `notifications:show`, for the batched desktop notification. The status bar item needs none, but because Orbit now contributes one, Orca keeps its worker running while the plugin is enabled, so the bot poll (only with "Show Orca bots" on) also runs with no panel open. The needs-you tray stays out, so Orbit still types into no terminal and asks for no `terminal:send`; the drawer sends only through the `orca` command line tool, and only for bots you ticked.
+
+For development: `dev/headless-shot.ts` takes headless PNGs of the real panel with a stub `orca` and invented data, for checks (DEVELOP.md). 328 tests pass.
+
 ## 1.1.0 "Big sky" (2026-12-18)
 
 New:

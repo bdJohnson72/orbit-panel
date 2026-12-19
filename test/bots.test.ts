@@ -85,7 +85,7 @@ test('the body carries name, agent, purpose, chat count, last activity and the c
   const r = parseBotList(listJson([bot({ id: 'b9', name: 'Gamma', agent: 'codex', specialty: '  Sorts the mail.  ', chats: { count: 3, home: true } })]))
   assert.ok(r.ok)
   const [b] = botBodies(r.value.bots, facts({ b9: { lastActivityAt: NOW - 60_000, chat: 'home-chat' } }), new Map([['gamma', { state: 'working' as const, since: NOW - 30_000 }]]))
-  assert.deepEqual(b, { id: 'b9', name: 'Gamma', kind: 'station', agent: 'codex', purpose: 'Sorts the mail.', chats: 3, lastActivityAt: NOW - 60_000, state: 'working', asked: false, since: NOW - 30_000, chat: 'home-chat', workers: [], subs: [] })
+  assert.deepEqual(b, { id: 'b9', name: 'Gamma', kind: 'station', agent: 'codex', purpose: 'Sorts the mail.', chats: 3, lastActivityAt: NOW - 60_000, state: 'working', asked: false, since: NOW - 30_000, chat: 'home-chat', workers: [], subs: [], projects: [] })
 })
 
 test('a bot whose chats could not be read is still drawn: idle, nothing to open', () => {

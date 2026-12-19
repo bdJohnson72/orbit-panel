@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const PANEL = fileURLToPath(new URL('../../panel/', import.meta.url))
-const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'orbit.js']
+const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'score.js', 'decide.js', 'orbit.js']
 
 export type Call = [string, ...unknown[]]
 export type Panel = {
@@ -16,6 +16,13 @@ export type Panel = {
   frame: (t: number) => void
   snap: (s: unknown) => Promise<void>
   posted: Array<[string, unknown]>
+  /** Fires a window event (keydown) at the panel's own listeners. */
+  key: (key: string, extra?: Record<string, unknown>) => void
+  /** A pointer click as the page dispatches it: pointerdown at the window, then click through the window's capture listeners (any may
+   * stop it) and on to the target's own listeners. clientX/clientY place it for the sky's hit test. */
+  click: (target: any, at?: { x: number; y: number }) => Promise<void>
+  /** Every element the panel created or looked up, for finding a button by its dataset. */
+  all: () => any[]
   /** Runs the setTimeout callbacks the panel queued (none run on their own), the way a hidden page still runs timers. */
   timers: () => number
 }
@@ -73,6 +80,9 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
     classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
     setAttribute() {},
     getAttribute: () => null,
+    replaceChildren(...c: unknown[]) {
+      el.children = [...c]
+    },
     appendChild(c: unknown) {
       el.children.push(c)
       return c
@@ -80,6 +90,9 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
     focus() {},
     querySelector: () => element('q', 0, 0, null),
     querySelectorAll: () => [],
+    contains(o: unknown): boolean {
+      return o === el || el.children.some((c: any) => c && typeof c.contains === 'function' && c.contains(o))
+    },
     addEventListener(n: string, f: (e: unknown) => void) {
       ;(listeners[n] ??= []).push(f)
     },
@@ -109,6 +122,8 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
   let clockMs = opts.now ?? 1_000_000
   const pending: Array<() => void> = []
   const handlers: Record<string, (m: unknown) => void> = {}
+  const winListeners: Record<string, Array<(e: unknown) => void>> = {}
+  const made: any[] = []
   let snapshot: unknown = null
   const sandbox: any = {
     console,
@@ -128,7 +143,12 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     NaN,
     document: {
       getElementById: byId,
-      createElement: (tag: string) => element(tag, 0, 0, null),
+      createElement: (tag: string) => {
+        const e = element(tag, 0, 0, null)
+        e.tagName = tag.toUpperCase()
+        made.push(e)
+        return e
+      },
       get activeElement() {
         return null
       },
@@ -149,7 +169,9 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     ResizeObserver: class {
       observe() {}
     },
-    addEventListener() {},
+    addEventListener(n: string, f: (e: unknown) => void) {
+      ;(winListeners[n] ??= []).push(f)
+    },
     devicePixelRatio: 1,
     location: { reload() {} },
     orca: {
@@ -185,6 +207,19 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     log,
     posted,
     run,
+    key(key: string, extra: Record<string, unknown> = {}) {
+      for (const f of winListeners.keydown ?? []) f({ key, target: null, preventDefault() {}, ...extra })
+    },
+    async click(target: any, at = { x: 0, y: 0 }) {
+      const base = { target, clientX: at.x, clientY: at.y, button: 0 }
+      for (const f of winListeners.pointerdown ?? []) f({ ...base, preventDefault() {}, stopPropagation() {} })
+      let stopped = false
+      const ev = { ...base, preventDefault() {}, stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = true } }
+      for (const f of winListeners.click ?? []) if (!stopped) f(ev)
+      if (!stopped) target.fire('click', ev)
+      await settle()
+    },
+    all: () => [...els.values(), ...made],
     timers() {
       const list = pending.splice(0)
       for (const f of list) f()

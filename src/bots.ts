@@ -48,6 +48,7 @@ export type BotBody = {
   workers: Sub[] // Orca workers it started that are running or just ended (from the CLI poll)
   subs: Sub[] // what the sky draws round it: those workers and the Claude Code subagents of its chat sessions (set on each build)
   astronauts?: Astronaut[] // its workers joined to the project they work in (astronautsOf, set on each build); the sky draws each once, there
+  projects: BotProject[] // the projects it is bound to (bot.json skillProjects), in order; name and planet are filled on each build (boundProjects)
 }
 
 // ---------------------------------------------------------------- astronauts (Designer round 3 C, 2026-12-16)
@@ -174,6 +175,34 @@ export function parseDone(stdout: string): Parsed<true> {
   return e.ok ? { ok: false, error: 'the CLI did not say it worked' } : e
 }
 
+// ---------------------------------------------------------------- where a bot belongs (Orbit 1.2, "Docked at home")
+// Orca's bot settings write a bot's bound projects to its own bot.json as skillProjects, a list of project ids. No plugin host call reads
+// bots and `orca bot list --json` does not carry it (both checked 2026-12-18 on Orca 1.4.313), so src/sources.ts readBindings reads the
+// bot.json files. Only the id and skillProjects leave parseBotJson: the rest of the file (members, avatar) is never kept.
+export function parseBotJson(text: string): { id: string; projects: string[] } | null {
+  let j: unknown
+  try {
+    j = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const o = obj(j)
+  const id = str(o?.id)
+  if (!o || !id) return null
+  const projects: string[] = []
+  for (const p of Array.isArray(o.skillProjects) ? o.skillProjects : []) {
+    const v = str(p)
+    if (v && !projects.includes(v)) projects.push(v)
+  }
+  return { id, projects }
+}
+/** A bound project as the snapshot posts it: planet is the body the panel draws it as ('p:<id>' or 'sun'), null when it is not drawn
+ * (hidden in Orca's sidebar, unchecked in Orbit, or no longer a project). The panel docks a bot at its first project with a planet. */
+export type BotProject = { id: string; name: string; planet: string | null }
+export function boundProjects(ids: string[], all: { id: string; name: string }[], planetOf: (id: string) => string | null): BotProject[] {
+  return ids.map((id) => ({ id, name: all.find((p) => p.id === id)?.name ?? '', planet: planetOf(id) }))
+}
+
 /** What Orca reports for one bot's folder workspace: its agents (agents.list) and its status (workspace.list). */
 export type LiveRow = { agents: { state: string; stateStartedAt: number }[]; status?: { state: string; unread?: boolean } | null }
 // seen: Orca says the person has opened this bot's chats since its last turn ended (workspace.list status.unread === false on every
@@ -215,7 +244,7 @@ function settle(paused: boolean, live: Live | undefined, asked: boolean, lastAct
 }
 
 /** `facts` maps a bot id to what its chats showed; a bot whose chats could not be read has no entry and has no chat to open. */
-export function botBodies(bots: RawBot[], facts: Map<string, ChatFacts>, live: Map<string, Live> = new Map()): BotBody[] {
+export function botBodies(bots: RawBot[], facts: Map<string, ChatFacts>, live: Map<string, Live> = new Map(), bindings: Map<string, string[]> = new Map()): BotBody[] {
   return bots
     .map((b): BotBody => {
       const f = facts.get(b.id)
@@ -223,7 +252,7 @@ export function botBodies(bots: RawBot[], facts: Map<string, ChatFacts>, live: M
       const asked = f?.asked === true
       const at = f?.lastActivityAt ?? null
       const [state, since] = settle(b.paused, l, asked, at)
-      return { id: b.id, name: b.name, kind: b.chats >= STATION_MIN_CHATS ? 'station' : 'satellite', agent: b.agent, purpose: b.purpose, chats: b.chats, lastActivityAt: at, state, asked, since, chat: f?.chat ?? null, workers: f?.workers ?? [], subs: f?.workers ?? [] }
+      return { id: b.id, name: b.name, kind: b.chats >= STATION_MIN_CHATS ? 'station' : 'satellite', agent: b.agent, purpose: b.purpose, chats: b.chats, lastActivityAt: at, state, asked, since, chat: f?.chat ?? null, workers: f?.workers ?? [], subs: f?.workers ?? [], projects: (bindings.get(b.id) ?? []).map((id) => ({ id, name: '', planet: null })) }
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }

@@ -1,4 +1,4 @@
-// Concept 3, "System plus an Out-working rail" (Designer, picked 2026-12-18). Pure: no DOM, no canvas, so test/rail.test.ts runs it
+// "System plus an Out-working rail" (Orbit 1.1). Pure: no DOM, no canvas, so test/rail.test.ts runs it
 // under node. orbit.js loads it as a classic script (window.OrbitRail); node gets module.exports.
 //
 // A worker a bot started (the snapshot's bots[].astronauts, src/bots.ts astronautsOf) is no longer drawn in the sky. The sky shows one
@@ -9,6 +9,8 @@
 
   const live = (a) => a && a.state !== 'done'
   const list = (b) => (b && Array.isArray(b.astronauts) ? b.astronauts : [])
+  // The planets a bot is bound to (Orbit 1.2: snapshot bots[].projects, each with the body it is drawn as, or null): its home.
+  const homes = (b) => new Set((b && Array.isArray(b.projects) ? b.projects : []).map((p) => p && p.planet).filter(Boolean))
 
   // cards(bots, nameOf): one card per drawn project with workers out, in the order a project first shows up among the bots (they come
   // sorted by name). nameOf(planet body id) is the project's drawn name, or null when it is not drawn: those workers have no card (they
@@ -20,9 +22,10 @@
       for (const a of list(b)) {
         const name = nameOf(a.planet)
         if (name == null) continue
-        if (!by.has(a.planet)) by.set(a.planet, { planet: a.planet, name, bots: [], workers: [], since: null })
+        if (!by.has(a.planet)) by.set(a.planet, { planet: a.planet, name, bots: [], home: [], workers: [], since: null })
         const c = by.get(a.planet)
         if (!c.bots.includes(b.name)) c.bots.push(b.name)
+        if (homes(b).has(a.planet) && !c.home.includes(b.name)) c.home.push(b.name) // the card says "home of" for these, "from" for the rest
         c.workers.push({ id: a.id, label: a.label, state: a.state, since: a.since, terminalId: a.terminalId || null, workspaceId: a.workspaceId || null, bot: b.name })
       }
     }
@@ -40,12 +43,14 @@
   }
 
   // cables(bots, drawn): one per bot with live workers on drawn planets, to the planet with most of them (a tie: the first listed, as
-  // bots.js parkPlanet), n = all its live workers on drawn planets (the legend: "workers out from that bot").
+  // bots.js parkPlanet), n = all its live workers on drawn planets (the legend: "workers out from that bot"). Since Orbit 1.2 a cable means
+  // work away from home: workers on a bot's bound projects are left out (it is docked there; its halo and pill say it is busy).
   function cables(bots, drawn) {
     const out = []
     for (const b of Array.isArray(bots) ? bots : []) {
       const n = new Map()
-      for (const a of list(b)) if (live(a) && drawn(a.planet)) n.set(a.planet, (n.get(a.planet) || 0) + 1)
+      const home = homes(b)
+      for (const a of list(b)) if (live(a) && drawn(a.planet) && !home.has(a.planet)) n.set(a.planet, (n.get(a.planet) || 0) + 1)
       let best = null
       let total = 0
       for (const [k, v] of n) {

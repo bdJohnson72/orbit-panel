@@ -2,7 +2,9 @@
 // names something that is not declared (a removed constant, a renamed field) only fails when Orca runs that line, and then the panel is
 // empty. Every handler the panel calls is invoked here, so an undeclared identifier on those paths fails this test.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { after, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -589,4 +591,32 @@ test('previewBots (dev): { state, workers, project } gives that bot n fake worki
   await o.call('orbit.config.set', { previewBots: {} })
   const t = await o.call('orbit.snapshot', { full: true })
   assert.deepEqual(t.bots.find((b: any) => b.name === 'Mail Watch').astronauts, [])
+})
+
+// ---- Orbit 1.2 ("Docked at home"): each bot's bound projects ride on the snapshot, read from its bot.json (sources.ts readBindings)
+test('snapshot bots carry their bound projects in bot.json order: name, and the planet it is drawn as (none for an Orca-hidden one)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orbit-binding-'))
+  const put = (folder: string, body: unknown) => {
+    mkdirSync(join(dir, folder), { recursive: true })
+    writeFileSync(join(dir, folder, 'bot.json'), JSON.stringify(body))
+  }
+  put('mail-watch', { id: 'b1', name: 'Mail Watch', skillProjects: ['shop', 'old'] })
+  put('notes', { id: 'b2', name: 'Notes', skillProjects: ['old'] })
+  try {
+    const o = boot({ bots: true }, {}, { ...fakeCli().deps, botsDir: dir })
+    await o.call('orbit.bots.get')
+    const s = await o.call('orbit.snapshot', { full: true })
+    const by = Object.fromEntries(s.bots.map((b: any) => [b.name, b.projects]))
+    assert.deepEqual(by['Mail Watch'], [
+      { id: 'shop', name: 'Shop', planet: 'p:shop' },
+      { id: 'old', name: 'Old', planet: null }
+    ])
+    assert.deepEqual(by['Notes'], [{ id: 'old', name: 'Old', planet: null }])
+    // control: with no bot.json the same bots are bound to nothing
+    const bare = boot({ bots: true }, {}, { ...fakeCli().deps, botsDir: join(dir, 'missing') })
+    await bare.call('orbit.bots.get')
+    assert.deepEqual((await bare.call('orbit.snapshot', { full: true })).bots.map((b: any) => b.projects), [[], []])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

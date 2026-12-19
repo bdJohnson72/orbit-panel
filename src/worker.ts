@@ -9,9 +9,11 @@ import { parseCenter, sameTitle, sunLabel, sunSpec } from './center.ts'
 import { mergeConfig, type Config } from './config.ts'
 import { applyVisibility, projectChoices, type ProjectChoice } from './filter.ts'
 import { isBotWorkspace, placeWorkspace, planetForProject } from './mapping.ts'
-import { astronautsOf, botKey, liveOf, withLive } from './bots.ts'
+import { astronautsOf, botKey, boundProjects, liveOf, withLive } from './bots.ts'
 import type { Astronaut, BotBody, Live, LiveRow, WsHome } from './bots.ts'
-import { CLI_BINS, findTranscript, openBotChat, readAsked, readBots, readSubagents } from './sources.ts'
+import { checkFresh, choiceKey, choiceMessage, notifyStep, sendArgs, sortWaits, statusText } from './decide.ts'
+import type { NotifyState, Wait } from './decide.ts'
+import { CLI_BINS, execCli, findTranscript, openBotChat, readAsked, readBots, readSubagents } from './sources.ts'
 import { sortSubs } from './subagents.ts'
 import type { Sub } from './subagents.ts'
 import type { BotRead, Exec } from './sources.ts'
@@ -68,8 +70,16 @@ type OrbitSnapshot = {
   needs: number
   notes: string[] // truncation and other honest caveats
   projects: ProjectChoice[] // every sidebar project, for the control panel's checkboxes
-  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; botsNote: string; tilt: number; scenery: boolean }
+  decide: DecidePayload // the decide-now drawer (Orbit 1.3): what waits on the person, oldest first
+  sources: { down: string | null } // a data source that stopped answering, in words; null while every source answers
+  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; decideSend: string[]; botsNote: string; tilt: number; scenery: boolean }
 }
+
+// One wait as the drawer shows it: send = a click sends the choice to the bot (decideSend); sent = question index -> what went out;
+// note = why the last click sent nothing. readOnly: the panel shows no buttons that act (the AIOS port sets it).
+type DecideItem = Wait & { send: boolean; sent: Record<string, { label: string; at: number }>; note: string | null }
+type DecidePayload = { on: boolean; items: DecideItem[]; readOnly: boolean }
+type ChooseResult = { mode: 'sent' | 'already' | 'opened' | 'stale' | 'failed' | 'gone' | 'off'; message: string; sent?: { label: string; at: number } }
 
 /** "Testing · ABC-123" -> "Testing". Claude Code's own titles carry no " · ", so no phase. */
 function phaseOf(title: string | null): string | null {
@@ -80,20 +90,28 @@ function phaseOf(title: string | null): string | null {
   return left.length > 0 && left.length <= 24 ? left : null
 }
 
+const hhmm = (ms: number): string => {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 let botTimer: ReturnType<typeof setInterval> | null = null
 let botStateTimer: ReturnType<typeof setInterval> | null = null
 let subsTimer: ReturnType<typeof setInterval> | null = null
+let notifyTimer: ReturnType<typeof setTimeout> | null = null
 export function deactivate(): void {
+  if (notifyTimer) clearTimeout(notifyTimer)
   if (subsTimer) clearInterval(subsTimer)
   if (botTimer) clearInterval(botTimer)
   if (botStateTimer) clearInterval(botStateTimer)
 }
 
 // Test seams. Orca calls activate(orca) with no second argument; a test passes a fake CLI runner (and where to look for the CLI).
-export type WorkerDeps = { botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number; findTranscript?: (sessionId: string) => Promise<string | null>; subsMs?: number }
+export type WorkerDeps = { now?: () => number; botsDir?: string; botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number; findTranscript?: (sessionId: string) => Promise<string | null>; subsMs?: number }
 
 export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   const dp: WorkerDeps = deps && typeof deps === 'object' ? deps : {}
+  const clock = dp.now ?? Date.now
   const agentCache = new Map<string, RawAgent[]>()
   const dirty = new Set<string>()
   let fullDirty = true
@@ -119,7 +137,10 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   let config: Config = {}
   let configLoaded: Promise<void> | null = null
   const loadConfig = (): Promise<void> => {
-    configLoaded ??= orca.storage.get('config').then((v) => {
+    configLoaded ??= Promise.all([orca.storage.get('config'), orca.storage.get('decide.sent'), orca.storage.get('decide.told')]).then(([v, ds, dt]) => {
+      // The decide drawer's sent register: a restart must never send the same choice again.
+      if (ds && typeof ds === 'object' && !Array.isArray(ds)) for (const [k, val] of Object.entries(ds as Record<string, { label: string; at: number }>)) decideSent.set(k, val)
+      notify.told = Array.isArray(dt) ? (dt as string[]) : null
       if (v && typeof v === 'object' && !Array.isArray(v)) config = v as Config
     })
     return configLoaded
@@ -180,14 +201,15 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     const bots = s.bots.map((b, i) => (i === at ? { ...b, subs: [...b.subs, ...fake(b.id)] } : b))
     return { ...s, inner, planets, bots }
   }
+  const withDecide = (s: OrbitSnapshot): OrbitSnapshot => ({ ...padded(s), decide: decidePayload() }) // decide is read at post time: a send changes it with no new build
 
   // ---------------------------------------------------------------- Orca bots (the `bots` setting, off by default)
   // Bots are read by running the orca CLI (readBots in sources.ts) on a slow timer, and cached here. A snapshot never waits for it:
   // build() copies the cache. Off, a missing CLI, a failing CLI and bad output all leave the cache empty and never throw.
-  const botCache = { items: [] as BotBody[], note: '', bin: null as string | null, started: false, polling: false, sig: '', logged: '', inflight: null as Promise<void> | null }
+  const botCache = { waits: [] as Wait[], downSince: null as number | null, items: [] as BotBody[], note: '', bin: null as string | null, started: false, polling: false, sig: '', logged: '', inflight: null as Promise<void> | null }
   const workerHomes = new Map<string, string>() // dispatch id -> workspace, kept across polls (readBots homes)
   const botsReset = (): void => {
-    Object.assign(botCache, { items: [], note: '', bin: null, started: false, sig: '', logged: '' })
+    Object.assign(botCache, { waits: [], downSince: null, items: [], note: '', bin: null, started: false, sig: '', logged: '' })
   }
   const botNote = (r: BotRead): string => (r.error ? `Not shown: ${r.error}.` : `${r.bodies.length} shown${r.unreachable ? `, ${r.unreachable} unreachable` : ''}.`)
   async function pollBotsOnce(): Promise<void> {
@@ -198,14 +220,20 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         botsReset()
         return
       }
-      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec, homes: workerHomes })
+      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec, homes: workerHomes, botsDir: dp.botsDir })
       if (config.bots !== true) return // switched off while the CLI ran
       if ((r.error ?? '') !== botCache.logged) {
         botCache.logged = r.error ?? ''
         if (r.error) orca.log(`bots: ${r.error}`) // once per change of reason, not every poll
       }
       const note = botNote(r)
-      const sig = JSON.stringify([r.bodies, note])
+      botCache.downSince = r.error && !r.bodies.length ? (botCache.downSince ?? clock()) : null
+      if (!r.error) {
+        botCache.waits = sortWaits(r.waits)
+        pruneSent(botCache.waits)
+      }
+      await afterDecide()
+      const sig = JSON.stringify([r.bodies, note, botCache.waits, botCache.downSince])
       botCache.bin = r.bin
       if (sig === botCache.sig) return
       botCache.sig = sig
@@ -242,6 +270,137 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       rechecking = false
     }
   }
+  // ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3)
+  // What waits on the person comes with the bot poll (botCache.waits). A click on an option of a full card comes here as
+  // orbit.decide.choose { key, qi, label }. With sending off for that bot (the default) it opens the bot's chat. With it on (decideSend)
+  // the item is read again (`orca bot item show`), and only if the same question still waits does one handoff go to bot:<id> --item <n>, which wakes the bot in the chat that owns the item
+  // (decide.ts sendArgs, the body on stdin). Each question is answered once: the sent register is kept in storage. The drawer never types
+  // into a terminal.
+  const decideSent = new Map<string, { label: string; at: number }>() // choiceKey -> what went out
+  const decideNotes = new Map<string, string>() // wait key -> why the last click sent nothing
+  const inflight = new Map<string, Promise<ChooseResult>>()
+  const notify: NotifyState = { told: null, pending: null }
+  let barSig = ''
+  const sendOn = (botId: string): boolean => (config.decideSend ?? []).includes(botId)
+  const saveDecideSent = (): Promise<void> => orca.storage.set('decide.sent', Object.fromEntries(decideSent) as never)
+  // A choice is remembered until its item stops waiting or asks something else; only a good read forgets (pollBotsOnce).
+  function pruneSent(waits: Wait[]): void {
+    const live = new Set(waits.map((w) => w.key))
+    let gone = false
+    for (const k of [...decideSent.keys()]) if (!live.has(k.slice(0, k.lastIndexOf(':')))) (decideSent.delete(k), (gone = true))
+    for (const k of [...decideNotes.keys()]) if (!live.has(k)) decideNotes.delete(k)
+    if (gone) void saveDecideSent()
+  }
+  function decidePayload(): DecidePayload {
+    if (config.bots !== true) return { on: false, items: [], readOnly: false }
+    const items = botCache.waits.map((w): DecideItem => {
+      const sent: DecideItem['sent'] = {}
+      w.questions.forEach((_, qi) => {
+        const v = decideSent.get(choiceKey(w.key, qi))
+        if (v) sent[String(qi)] = v
+      })
+      return { ...w, send: sendOn(w.botId), sent, note: decideNotes.get(w.key) ?? null }
+    })
+    return { on: true, items, readOnly: false }
+  }
+  // The status bar count and the desktop notification, after each bot poll (the worker keeps running with no panel open).
+  async function afterDecide(): Promise<void> {
+    await loadConfig()
+    const waits = config.bots === true ? botCache.waits : []
+    const bar = {
+      id: 'decide',
+      text: statusText(waits.length),
+      tone: waits.length ? ('warning' as const) : ('neutral' as const),
+      tooltip: (waits.length ? 'Waiting on you: ' + waits.map((w) => `${w.bot} · ${w.title}`).join('; ') : 'Nothing waits on you.').slice(0, 256)
+    }
+    const sig = JSON.stringify(bar)
+    if (sig !== barSig) {
+      try {
+        await orca.host.call('statusBar.update', bar)
+        barSig = sig
+      } catch (e) {
+        orca.log(`status bar: ${String((e as Error).message ?? e)}`)
+        barSig = sig // an Orca with no status bar says so once
+      }
+    }
+    if (config.bots !== true) return
+    const was = JSON.stringify(notify.told)
+    const r = notifyStep(notify, waits, clock())
+    notify.told = r.state.told
+    notify.pending = r.state.pending
+    if (JSON.stringify(notify.told) !== was) void orca.storage.set('decide.told', notify.told as never)
+    if (r.fire) {
+      try {
+        await orca.host.call('notifications.show', r.fire)
+      } catch (e) {
+        orca.log(`notification: ${String((e as Error).message ?? e)}`)
+      }
+    }
+    if (notifyTimer) clearTimeout(notifyTimer)
+    notifyTimer = null
+    if (notify.pending) {
+      notifyTimer = setTimeout(() => void afterDecide(), Math.max(1000, notify.pending.due - clock() + 50))
+      ;(notifyTimer as { unref?: () => void }).unref?.()
+    }
+  }
+  async function choose(key: string, qi: number, label: string): Promise<ChooseResult> {
+    await loadConfig()
+    if (config.bots !== true) return { mode: 'off', message: 'Bots are off in the settings.' }
+    const w = botCache.waits.find((x) => x.key === key)
+    if (!w) return { mode: 'gone', message: 'This no longer waits on you.' }
+    if (!w.questions[qi]?.options.includes(label)) return { mode: 'gone', message: 'That option is not on the card.' }
+    if (!sendOn(w.botId)) {
+      const b = botCache.items.find((x) => x.id === w.botId)
+      if (!b?.chat || !botCache.bin) return { mode: 'failed', message: `${w.bot} has no open chat to show.` }
+      const r = await openBotChat({ bin: botCache.bin, chat: b.chat, name: b.name, exec: dp.botExec })
+      return { mode: r.ok ? 'opened' : 'failed', message: r.ok ? `Opened ${w.bot}'s chat.` : r.message }
+    }
+    const ck = choiceKey(w.key, qi)
+    const done = decideSent.get(ck)
+    if (done) return { mode: 'already', message: `Already handed to ${w.bot}.`, sent: done }
+    const fly = inflight.get(ck)
+    if (fly) return fly
+    const p = sendChoice(w, qi, label, ck).finally(() => inflight.delete(ck))
+    inflight.set(ck, p)
+    return p
+  }
+  async function sendChoice(w: Wait, qi: number, label: string, ck: string): Promise<ChooseResult> {
+    const bin = botCache.bin
+    if (!bin) return { mode: 'failed', message: 'The orca CLI was not found: nothing was sent.' }
+    const exec = dp.botExec ?? execCli
+    const shown = await exec(bin, ['bot', 'item', 'show', String(w.number), '--json'])
+    const fresh = checkFresh(shown.stdout, w, qi, label)
+    if (!fresh.ok) {
+      decideNotes.set(w.key, fresh.why)
+      schedule()
+      return { mode: 'stale', message: fresh.why }
+    }
+    const at = clock()
+    const m = choiceMessage({ number: w.number, title: fresh.title, prompt: fresh.prompt, label, at })
+    const r = await exec(bin, sendArgs(w.botId, w.number, m.subject), m.body)
+    if (r.code !== 0) {
+      const why = `Orca did not take the message (${r.code}): nothing was sent. Try again.`
+      decideNotes.set(w.key, why)
+      schedule()
+      orca.log(`decide: send to ${w.bot} failed (${r.code})`)
+      return { mode: 'failed', message: why }
+    }
+    const sent = { label, at }
+    decideSent.set(ck, sent)
+    await saveDecideSent()
+    decideNotes.delete(w.key)
+    orca.log(`decide: choice handed to ${w.bot}: item ${w.number}, question ${qi + 1}`)
+    schedule()
+    return { mode: 'sent', message: `Handed to ${w.bot}.`, sent }
+  }
+  orca.panels.handle('orbit.decide.choose', async (input: any) => (await choose(String(input?.key ?? ''), Number(input?.qi), String(input?.label ?? ''))) as never)
+  // Reads the bots now (the panel's refresh; a test's clock step). The status bar and notifications follow the read.
+  orca.panels.handle('orbit.decide.poll', async () => {
+    await loadConfig()
+    if (config.bots === true) await pollBots()
+    return decidePayload() as never
+  })
+
   function pollBots(): Promise<void> {
     if (botCache.inflight) return botCache.inflight // never two CLI polls at once
     botCache.polling = true
@@ -313,7 +472,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     // Live: rebuild the sky from the new config and post it, so the panel changes without a reload.
     fullDirty = true
     const s = await snapshot(true)
-    orca.panels.post('orbit.snapshot', padded(s) as never)
+    orca.panels.post('orbit.snapshot', withDecide(s) as never)
     return { config } as never
   })
   // Holds the panel's virtual clock at t seconds (a screenshot of planets lined up); t null or missing lets it run again.
@@ -354,7 +513,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     botsReset()
     fullDirty = true
     const s = await snapshot(true)
-    orca.panels.post('orbit.snapshot', padded(s) as never)
+    orca.panels.post('orbit.snapshot', withDecide(s) as never)
     orca.log('soft reload: config re-read, caches cleared, snapshot rebuilt')
     return { ok: true } as never
   })
@@ -545,7 +704,15 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       const { workspace: _w, ...rest } = x
       return rest
     }
-    const bots = config.bots === true ? withLive(botCache.items, botLive).map((b) => ({ ...b, workers: b.workers.map(bare), astronauts: astronautsOf(b.workers, homes), subs: sortSubs([...b.workers.map(bare), ...(botSubs.get(botKey(b.name)) ?? [])]) })) : []
+    // A bound project's planet (bots.ts boundProjects): the sun when it is the sun's project, its planet when it is drawn as one, else none
+    // (hidden in Orca's sidebar or unchecked in Orbit: the bot stays on the rim).
+    const visible = new Set(projects.map((p) => p.id))
+    const planetOf = (id: string): string | null => {
+      if (spec.projectId === id) return 'sun'
+      const p = visible.has(id) ? projectById.get(id) : undefined
+      return p && planetForProject(p, roots, spec.projectId) ? `p:${id}` : null
+    }
+    const bots = config.bots === true ? withLive(botCache.items, botLive).map((b) => ({ ...b, workers: b.workers.map(bare), astronauts: astronautsOf(b.workers, homes), subs: sortSubs([...b.workers.map(bare), ...(botSubs.get(botKey(b.name)) ?? [])]), projects: boundProjects(b.projects.map((p) => p.id), pl.projects, planetOf) })) : []
     needs += bots.filter((b) => b.state === 'needs-you').length
     // D7: every sidebar-visible project is a planet, busy or idle. Hidden projects were
     // dropped above; the sun's project and scratch runs are not planets (D18). An idle one is drawn small and dim, in the slot its name sorts to.
@@ -572,7 +739,9 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       notes,
       projects: projectChoices(sidebarProjects, config.hiddenProjects ?? [], config.sunRoots ?? []),
       // a project given by name or folder is shown as its id, so the gear list's select finds the option
-      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: config.bots === true, botsNote: config.bots === true ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false }
+      decide: decidePayload(),
+      sources: { down: config.bots === true && botCache.downSince !== null ? `Orca CLI not answering since ${hhmm(botCache.downSince)}` : null },
+      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: config.bots === true, decideSend: config.decideSend ?? [], botsNote: config.bots === true ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false }
     }
     last = snap
     return snap
@@ -595,7 +764,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       timer = null
       snapshot(false)
         .then((s) => {
-          orca.panels.post('orbit.snapshot', padded(s) as never)
+          orca.panels.post('orbit.snapshot', withDecide(s) as never)
           orca.log(`posted snapshot after event (${s.needs} need you)`)
         })
         .catch((e) => orca.log(`snapshot failed: ${String(e)}`))
@@ -631,7 +800,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
 
   orca.panels.handle('orbit.snapshot', async (input: any) => {
     const s = input?.full || !last ? await snapshot(true) : last
-    return padded(s) as never
+    return withDecide(s) as never
   })
   // D5: a moonlet in a terminal pane focuses that pane; otherwise the panel shows its card only.
   orca.panels.handle('orbit.focus', async (input: any) => {

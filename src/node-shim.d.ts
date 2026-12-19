@@ -27,5 +27,5 @@ declare module 'node:child_process' {
     args: string[],
     options: { timeout?: number; maxBuffer?: number; windowsHide?: boolean; env?: Record<string, string | undefined> },
     callback: (error: (Error & { code?: string | number; killed?: boolean }) | null, stdout: string, stderr: string) => void
-  ): { kill(): void }
+  ): { kill(): void; stdin?: { on(event: 'error', f: (e: unknown) => void): void; end(text: string): void } | null }
 }

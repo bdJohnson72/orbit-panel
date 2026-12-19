@@ -5,10 +5,12 @@ import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { botBodies, parseAsked, parseBotList, parseChats, parseDone } from './bots.ts'
+import { botBodies, parseAsked, parseBotJson, parseBotList, parseChats, parseDone } from './bots.ts'
 import type { BotBody, ChatFacts, RawBot } from './bots.ts'
 import { FINISHED_SHOW_MS, STALE_MS, liveDispatches, liveWorkers, subsFromFiles, workersFromItems } from './subagents.ts'
 import type { Sub, SubFile } from './subagents.ts'
+import { waitsFromItems } from './decide.ts'
+import type { Wait } from './decide.ts'
 
 
 export type FileStamp = { mtimeMs: number; size: number } | null
@@ -109,27 +111,25 @@ export async function readSubagents(transcriptPath: string, now: number): Promis
 // capability for it. Missing CLI, a non-zero exit, a timeout or output that is not the expected JSON all give an empty result with
 // the reason in `error`; nothing here throws.
 export type CliResult = { code: string | number | null; stdout: string }
-export type Exec = (file: string, args: string[]) => Promise<CliResult>
+// input: text for the command's standard input (the one command that writes takes its message body there, never on the command line).
+export type Exec = (file: string, args: string[], input?: string) => Promise<CliResult>
 export const CLI_BINS = ['orca', '/Applications/Orca.app/Contents/Resources/bin/orca'] // PATH first, then where the macOS app keeps it
 const CLI_TIMEOUT_MS = 20_000
 const CLI_MAX_BUFFER = 8 * 1024 * 1024
 const CHATS_CONCURRENCY = 3
 
 /** No shell: each argument is one argv entry, so a bot name with spaces or quotes is passed as is. */
-export const execCli: Exec = (file, args) =>
+export const execCli: Exec = (file, args, input) =>
   new Promise((resolve) => {
-    execFile(file, args, { timeout: CLI_TIMEOUT_MS, maxBuffer: CLI_MAX_BUFFER, windowsHide: true }, (err, stdout) => {
+    const child = execFile(file, args, { timeout: CLI_TIMEOUT_MS, maxBuffer: CLI_MAX_BUFFER, windowsHide: true }, (err, stdout) => {
       resolve({ code: err ? (err.killed ? 'timeout' : (err.code ?? 'error')) : 0, stdout: typeof stdout === 'string' ? stdout : '' })
     })
+    child.stdin?.on('error', () => {}) // a command that exits before reading its input must not crash the worker
+    child.stdin?.end(input ?? '')
   })
 
-export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null }
+export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null; waits: Wait[] }
 
-/** The Orca workers a bot started and has not finished with (src/subagents.ts workersFromItems). An unreadable list is none. */
-export async function readBotWorkers(bin: string, name: string, now: number, live: Set<string> | Map<string, string> | null, exec: Exec = execCli, homes?: Map<string, string>): Promise<Sub[]> {
-  if (name.startsWith('-')) return []
-  return workersFromItems((await exec(bin, ['bot', 'item', 'list', '--bot', name, '--json'])).stdout, now, live, homes)
-}
 /** The live Orca workers' dispatch ids, asked once per poll; null when the list cannot be read. */
 export async function readLiveDispatches(bin: string, exec: Exec = execCli): Promise<Set<string> | null> {
   return liveDispatches((await exec(bin, ['orchestration', 'worker-list', '--terminal-state', 'active', '--limit', '100', '--json'])).stdout)
@@ -149,7 +149,8 @@ export async function readAsked(bin: string, chat: string, exec: Exec = execCli)
 
 // homes: a map the caller keeps across polls, dispatch id -> workspace. A live worker's workspace is noted in it, so once its link settles
 // and the worker leaves the active list, its astronaut still knows its project for the 90 s it shows as done.
-export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exec; homes?: Map<string, string> }): Promise<BotRead> {
+// botsDir: where the bots' bot.json files are (readBindings; tests point it at a temp folder).
+export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exec; homes?: Map<string, string>; botsDir?: string }): Promise<BotRead> {
   const exec = opts.exec ?? execCli
   const bins = opts.bins && opts.bins.length ? opts.bins : CLI_BINS
   let bin: string | null = null
@@ -161,9 +162,10 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
     list = r
     break
   }
-  if (!bin || !list) return { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null }
+  if (!bin || !list) return { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [] }
   const parsed = parseBotList(list.stdout)
-  if (!parsed.ok) return { bodies: [], unreachable: 0, error: list.code === 0 ? parsed.error : `orca bot list failed (${list.code}): ${parsed.error}`, bin }
+  if (!parsed.ok) return { bodies: [], unreachable: 0, error: list.code === 0 ? parsed.error : `orca bot list failed (${list.code}): ${parsed.error}`, bin, waits: [] }
+  const waits: Wait[] = [] // the items that wait on the person (decide.ts), from the same item list the workers come from
   const { bots, unreachable } = parsed.value
   const facts = new Map<string, ChatFacts>()
   const live = bots.length ? await readLiveWorkers(bin, exec) : null
@@ -180,13 +182,45 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
       if (!f.ok) continue
       // Did its last turn end asking the person something (bots.ts parseAsked)? Read from the chat a click opens.
       const chat = f.value.chat
-      const workers = await readBotWorkers(bin as string, b.name, opts.now ?? Date.now(), live, exec, homes)
+      const itemsOut = (await exec(bin as string, ['bot', 'item', 'list', '--bot', b.name, '--json'])).stdout
+      const workers = workersFromItems(itemsOut, opts.now ?? Date.now(), live, homes)
+      waits.push(...waitsFromItems(itemsOut, { id: b.id, name: b.name }))
       if (chat && !chat.startsWith('-')) facts.set(b.id, { ...f.value, workers, asked: await readAsked(bin as string, chat, exec) })
       else facts.set(b.id, { ...f.value, workers })
     }
   }
   await Promise.all(Array.from({ length: Math.min(CHATS_CONCURRENCY, bots.length) }, run))
-  return { bodies: botBodies(bots, facts), unreachable, error: null, bin }
+  return { bodies: botBodies(bots, facts, new Map(), await readBindings(opts.botsDir)), unreachable, error: null, bin, waits }
+}
+
+/** Each bot's bound project ids (bots.ts parseBotJson), by bot id, from <dir>/<folder>/bot.json; Orca keeps a bot in ~/.orca/bots/<folder>
+ * (`orca bot list --help`), and the folder is not always its name (a second bot named Scout lives in scout-2), so the id joins it to the
+ * CLI's list. A folder with no readable bot.json is skipped; a missing dir is no bindings. */
+export const BOTS_DIR = join(homedir(), '.orca', 'bots')
+export async function readBindings(dir: string = BOTS_DIR): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return out
+  }
+  for (const n of names) {
+    let text: string
+    try {
+      const fh = await open(join(dir, n, 'bot.json'), 'r')
+      try {
+        text = await fh.readFile('utf8')
+      } finally {
+        await fh.close()
+      }
+    } catch {
+      continue
+    }
+    const b = parseBotJson(text)
+    if (b) out.set(b.id, b.projects)
+  }
+  return out
 }
 
 /** A click on a bot: `orca bot chats open <chat> --bot <name> --focus`. The chat id and name come from the last read, never from the panel. */

@@ -18,3 +18,7 @@ These are for working on Orbit itself. A person using Orbit never needs them, an
 | `orbit.hover.set --data '{"hold":{"name":"<body name>","x":"rail","y":300}}'` | holds the hover card open on a body (by `id` or `name`), as if the pointer were at x, y px in the sky (`x: "rail"` = just left of the rail; no x, y = the body's own spot), because a shot cannot hover an html panel; `{"hold":null}` lets go. Kept in Orbit's own storage until let go |
 | `orbit.clock.set --data '{"t":662}'` | holds the panel's clock at t seconds (planets lined up for a screenshot); `null` lets it run again |
 | `orbit.motion.set --data '{"motion":"reduced"}'` | motion override for testing: `full`, `reduced` or `auto` |
+
+## Headless shots
+
+`node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, and a card after a send. Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again. These are for checks only; the store screenshots come from `orca plugin shot` on the real panel.

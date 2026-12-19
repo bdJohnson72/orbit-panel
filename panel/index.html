@@ -11,6 +11,13 @@
       <header>
         <span class="title">Orbit</span>
         <span id="status" class="status" role="status"></span>
+        <span id="score" class="score" aria-label="Scoreboard">
+          <button id="score-working" class="score-n working" type="button" data-kind="working"></button>
+          <button id="score-waiting" class="score-n waiting" type="button" data-kind="waiting"></button>
+          <button id="score-failing" class="score-n failing" type="button" data-kind="failing"></button>
+          <span id="score-down" class="score-down" role="status" hidden></span>
+        </span>
+        <div id="score-list" class="score-list" role="tooltip" hidden></div>
         <button id="rail-btn" class="rail-btn" type="button" aria-controls="rail" aria-expanded="false" hidden>Out working</button>
         <button id="back" class="back" type="button" hidden>← all</button>
         <button id="gear" class="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Orbit settings" title="Settings">
@@ -20,6 +27,8 @@
       <div class="stage">
         <p id="empty" class="empty" hidden>Add a project in Orca and start an agent to see it here.</p>
         <canvas id="sky" role="img" aria-label="Night-sky map of your agents: projects as planets, agents as small lights, and an optional sun in the middle"></canvas>
+        <button id="decide-tab" class="decide-tab" type="button" aria-controls="decide" aria-expanded="false" title="Decide now (D)" hidden><b id="decide-n"></b><span>to decide</span></button>
+        <aside id="decide" class="decide" aria-label="Decide now: what waits on you" hidden></aside>
         <aside id="rail" class="rail" aria-label="Workers out from your bots" hidden>
           <div class="rail-head"><span class="rail-title">Out working</span><span id="rail-sum" class="rail-sum"></span></div>
           <div id="rail-list" class="rail-list"></div>
@@ -29,7 +38,8 @@
       <footer id="legend">
         <span><i class="dot work"></i>agent (your session)</span>
         <span><i class="moon-key"></i>subagent moon</span>
-        <span><i class="cable-key"><b>2</b></i>cable with a number = workers out from that bot, each worker named in the rail</span>
+        <span><i class="dock-key"></i>bot on a gold arc by a planet = bound to it</span>
+        <span><i class="cable-key"><b>2</b></i>cable with a number = workers out away from home, each named in the rail</span>
         <span><i class="dot need"></i>needs you</span>
         <span><i class="dot done"></i>done (fades 10 min)</span>
       </footer>
@@ -45,6 +55,8 @@
     <script src="scenery.js"></script>
     <script src="bots.js"></script>
     <script src="rail.js"></script>
+    <script src="score.js"></script>
+    <script src="decide.js"></script>
     <script src="orbit.js"></script>
   </body>
 </html>

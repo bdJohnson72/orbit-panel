@@ -200,39 +200,40 @@ test('sprites are drawn once and copied: a second frame of the same body builds 
   assert.ok(built > 0)
 })
 
-// 2026-12-13, "entirely too subtle": a busy bot is the loudest thing on the panel, a bot waiting on a person louder still and red.
+// 2026-12-13, "entirely too subtle": a working bot is the loudest thing on the panel. 2026-12-18 (Orbit 1.3, calm command center): a bot
+// that waits on a person is no longer louder and red; it wears one steady amber ring with a small dot, and nothing on it moves.
 const mainStrokes = (r: ReturnType<typeof recorder>) => count(r.calls, 'stroke') // the busy rings are the only strokes on the panel's own context
 
-test('busy bots ring: working and needs-you draw a bright ring and two ripples; idle and paused draw none', () => {
+test('busy bots ring: working draws a bright ring and two ripples; needs-you one steady ring; idle and paused draw none', () => {
   for (const kind of ['station', 'satellite']) {
     assert.ok(mainStrokes(draw(kind, 'working')) >= 3, kind)
-    assert.ok(mainStrokes(draw(kind, 'needs-you')) >= 3, kind)
+    assert.equal(mainStrokes(draw(kind, 'needs-you')), 1, kind)
     assert.equal(mainStrokes(draw(kind, 'idle')), 0, kind)
     assert.equal(mainStrokes(draw(kind, 'paused')), 0, kind)
   }
 })
 
-test('needs-you is red and has a beacon; working is bright lilac with no red (control: idle has neither)', () => {
+test('needs-you is amber with no red, no beacon and no glow; working is bright lilac (control: idle has neither)', () => {
+  const amber = /255,184,92/
   const red = /255,72,92/
   const lilac = /214,196,255/
   for (const kind of ['station', 'satellite']) {
-    const need = draw(kind, 'needs-you').styles.join(' ')
+    const need = draw(kind, 'needs-you')
     const work = draw(kind, 'working').styles.join(' ')
     const idle = draw(kind, 'idle').styles.join(' ')
-    assert.ok(red.test(need) && /255,230,232/.test(need), kind) // the ring colour and the beacon's white-hot core
-    assert.ok(lilac.test(work) && !red.test(work), kind)
-    assert.ok(!red.test(idle) && !lilac.test(idle), kind)
+    assert.ok(amber.test(need.styles.join(' ')) && !red.test(need.styles.join(' ')) && !/255,230,232/.test(need.styles.join(' ')), kind)
+    assert.ok(!need.calls.some((c: any) => JSON.stringify(c).includes('lighter')), kind) // no additive glow
+    assert.ok(lilac.test(work) && !amber.test(work), kind)
+    assert.ok(!amber.test(idle) && !lilac.test(idle), kind)
   }
 })
 
-test('the ripples move with the clock, needs-you faster; under reduced motion they hold still', () => {
+test('working ripples move with the clock and hold under reduced motion; needs-you is the same at every moment, still or not', () => {
   const st = (state: string, t: number, still = false) => draw('satellite', state, { t, still }).styles.join(' ')
-  assert.notEqual(st('working', 0), st('working', 0.7))
-  assert.notEqual(st('needs-you', 0), st('needs-you', 0.4))
+  assert.notEqual(st('working', 0), st('working', 0.7)) // control: the test can see motion
   assert.equal(st('working', 0, true), st('working', 0.7, true))
-  assert.equal(st('needs-you', 0, true), st('needs-you', 0.4, true))
-  // needs-you repeats every 1.2 s, working every 2.2 s: at t = 1.2 needs-you is back where it started and working is not
-  assert.equal(st('needs-you', 0), st('needs-you', 1.2))
+  assert.equal(st('needs-you', 0), st('needs-you', 0.4))
+  assert.equal(st('needs-you', 0), st('needs-you', 0.73))
 })
 
 test('an idle bot is drawn dimmer than a working one, and paused dimmer still', () => {

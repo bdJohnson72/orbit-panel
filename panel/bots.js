@@ -12,7 +12,8 @@
 //   satellite: a small box with two solar wings on booms, a dish on its outer side, a whip antenna and a beacon light.
 //   working:   the loudest thing a bot does (2026-12-13: the soft halo alone was "entirely too subtle"): a bright lilac ring round
 //              it with two sonar rings rippling out every 2.2 s, a strong halo, the wheel turning, the windows breathing, the beacon.
-//   needs-you: the same in red, faster (1.2 s) and wider, with a red beacon over it that throbs: louder than working.
+//   needs-you: calm (Orbit 1.3): a steady amber ring with a small amber dot on it, at the busy ring's size. No halo, no ripples, no
+//              beacon; it is the same at every moment, so it never pulls the eye the way the old red throb did.
 //              (orbit.js adds a label under a working or needs-you bot: its name, the state and how long.)
 //   idle:      still and dimmed, windows and beacon lit.   paused: grey and dimmer, no lights, no halo.
 //   Reduced motion: the rings are drawn once at fixed sizes and nothing ripples or throbs.
@@ -32,7 +33,7 @@
 
   const LILAC = [190, 168, 250]
   const GREY = [152, 164, 189]
-  const BEAM = { working: [214, 196, 255], 'needs-you': [255, 72, 92] } // the busy ring and halo colour, by state
+  const BEAM = { working: [214, 196, 255], 'needs-you': [255, 184, 92] } // the busy ring and halo colour, by state
   const IDLE_ALPHA = 0.6 // an idle bot is dimmed, so a busy one stands out
   const BUSY_MIN_PX = 16 // a busy bot's ring radius floor in px: a satellite is only a few px across, too small to see from a distance
   const isBusy = (state) => state === 'working' || state === 'needs-you'
@@ -70,15 +71,19 @@
 
   // bots: the snapshot's bot list (already sorted by the worker); reach: the bezel's radius. Returns the one ring and one slot per bot.
   // The bots are spread evenly round the ring in list order, so a bot keeps its place while others come and go only by its rank.
-  function planBots(bots, reach, hash) {
+  // homeOf(bot): the body it docks at (Orbit 1.2), or null. A docked bot keeps no seat: the rim's slots go to the unbound bots alone.
+  function planBots(bots, reach, hash, homeOf) {
     const list = Array.isArray(bots) ? bots : []
     if (list.length === 0) return { ring: null, items: [] }
     const r = reach + OUTSIDE
     const h = typeof hash === 'function' ? hash : () => 0
-    const items = list.map((b, i) => {
+    const home = typeof homeOf === 'function' ? homeOf : () => null
+    const free = list.filter((b) => !home(b))
+    const items = list.map((b) => {
       const kind = b.kind === 'station' ? 'station' : 'satellite'
       const size = sizeOf({ kind, chats: b.chats })
-      return { id: b.id, kind, size, hit: size * REACH_OF[kind], orbitR: r, slot: i, n: list.length, T: T0 + (h(String(b.id)) % TV) }
+      const slot = free.indexOf(b)
+      return { id: b.id, kind, size, hit: size * REACH_OF[kind], orbitR: r, slot: Math.max(0, slot), n: Math.max(1, free.length), T: T0 + (h(String(b.id)) % TV) }
     })
     return { ring: { r }, items }
   }
@@ -394,37 +399,36 @@
 
   // ------------------------------------------------------------ one body, one frame
 
-  // The busy mark: a bright ring at r0, and sonar rings rippling out from it (needs-you: faster, wider, thicker, and a throbbing beacon
-  // above). Plain strokes and fills, no sprite: under reduced motion (still) the ripples are drawn once at fixed sizes.
-  function busyRings(g, r0, col, need, t, still, a) {
-    const period = need ? 1.2 : 2.2
-    const reach = need ? 2.6 : 1.9
-    g.lineWidth = need ? 3.2 : 2.6
+  // The needs-you mark: one steady amber ring and a small dot on it, up and to the right. Nothing in it depends on the clock.
+  function waitRing(g, r0, col, a) {
+    g.lineWidth = 1.8
+    g.strokeStyle = rgba(col, 0.85 * a)
+    g.beginPath()
+    g.arc(0, 0, r0, 0, TAU)
+    g.stroke()
+    g.fillStyle = rgba(col, 0.95 * a)
+    g.beginPath()
+    g.arc(r0 * 0.72, -r0 * 0.72, Math.max(3, r0 * 0.16), 0, TAU)
+    g.fill()
+  }
+
+  // The working mark: a bright ring at r0, and sonar rings rippling out from it. Plain strokes and fills, no sprite: under reduced
+  // motion (still) the ripples are drawn once at fixed sizes.
+  function busyRings(g, r0, col, t, still, a) {
+    const period = 2.2
+    const reach = 1.9
+    g.lineWidth = 2.6
     g.strokeStyle = rgba(col, 0.9 * a)
     g.beginPath()
     g.arc(0, 0, r0, 0, TAU)
     g.stroke()
     for (let i = 0; i < 2; i++) {
       const ph = still ? 0.35 + i * 0.35 : ((t / period) + i / 2) % 1
-      g.lineWidth = (need ? 3 : 2.4) * (1 - ph * 0.5)
-      g.strokeStyle = rgba(col, Math.pow(1 - ph, 1.4) * (need ? 0.95 : 0.8) * a)
+      g.lineWidth = 2.4 * (1 - ph * 0.5)
+      g.strokeStyle = rgba(col, Math.pow(1 - ph, 1.4) * 0.8 * a)
       g.beginPath()
       g.arc(0, 0, r0 * (1 + ph * reach), 0, TAU)
       g.stroke()
-    }
-    if (need) {
-      const throb = still ? 1 : 0.6 + 0.4 * Math.abs(Math.sin((Math.PI * t) / period))
-      const br = Math.max(4, r0 * 0.26)
-      g.globalCompositeOperation = 'lighter'
-      g.fillStyle = rgba(col, 0.35 * throb * a)
-      g.beginPath()
-      g.arc(0, -r0 * 1.15, br * 2.2, 0, TAU)
-      g.fill()
-      g.fillStyle = rgba([255, 230, 232], throb * a)
-      g.beginPath()
-      g.arc(0, -r0 * 1.15, br, 0, TAU)
-      g.fill()
-      g.globalCompositeOperation = 'source-over'
     }
   }
 
@@ -438,10 +442,10 @@
     const dpr = o.dpr || 1
     const P = palette(o.state)
     const a = (o.alpha == null ? 1 : o.alpha) * (o.state === 'paused' ? 0.5 : o.state === 'idle' ? IDLE_ALPHA : 1)
-    const working = isBusy(o.state)
     const need = o.state === 'needs-you'
+    const working = o.state === 'working'
     const still = !!o.still
-    const moving = working && !still
+    const moving = working && !still // a bot that needs you is still: its body is one sprite, its mark one steady ring
     const t = o.t || 0
     const pulse = o.pulse == null ? 0.6 : o.pulse
     const size = sizeOf(o) * o.u // px: wheel radius or body half-size
@@ -454,6 +458,7 @@
     g.globalAlpha = a
     g.translate(o.x, o.y)
 
+    if (need) waitRing(g, Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)), P.halo, a)
     if (working) {
       // a strong halo in the state's colour that breathes (a sprite, scaled and faded each frame)
       const r0 = Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)) // the busy ring: never smaller than BUSY_MIN_PX, however far out
@@ -472,7 +477,7 @@
       g.drawImage(halo.c, -hr * k, -hr * k, hr * 2 * k, hr * 2 * k)
       g.globalCompositeOperation = 'source-over'
       g.globalAlpha = a
-      busyRings(g, r0, P.halo, need, t, still, a)
+      busyRings(g, r0, P.halo, t, still, a)
     }
     g.rotate(ang)
 
@@ -511,6 +516,7 @@
   // An idle bot whose workers still run is out working too: it parks. Paused wins over everything; needs you over workers.
   // Under full motion a bot glides from one place to the next over GLIDE_S; under reduced motion it jumps.
   const PARK_SCALE = 1.35
+  const DOCK_SCALE = 0.8 // a docked bot at rest: smaller than a busy one, larger than the rim's quiet fleet
   const RIM_SCALE = 0.5 // a resting bot on the outer ring is drawn at half size, so a quiet fleet makes a quiet rim
   const GLIDE_S = 2.4
   const AROUND_R = 27 // the ring just round the clearing (world units), inside the first planet orbit (44) when nothing is in the middle
@@ -523,8 +529,14 @@
   function liveAstronauts(bot) {
     return (bot && Array.isArray(bot.astronauts) ? bot.astronauts : []).filter(live)
   }
-  function placeOf(bot) {
+  // home: the body a bound bot docks at (Orbit 1.2, "Docked at home"): its first bound project the sky draws, or null. A bound
+  // bot never sits on the rim: it docks beside home whether idle, working, needs you, paused or with workers out (they may be away: a
+  // cable says so). Only an unbound bot that needs you goes to the clearing.
+  function placeOf(bot, home) {
+    if (home && bot && bot.state === 'paused') return 'docked'
     if (!bot || bot.state === 'paused') return 'rim'
+    // one that needs you stays at its dock with the needs-you marker on it (picked 2026-12-18)
+    if (home) return 'docked'
     if (bot.state === 'needs-you') return 'clearing'
     if (liveAstronauts(bot).length > 0) return 'parked'
     if (bot.state === 'working') return 'around'
@@ -823,7 +835,7 @@
     ctx.restore()
   }
 
-  const api = { planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, centreSpots, aroundSpots, parkSpot, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, BEAM, IDLE_ALPHA, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
+  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, centreSpots, aroundSpots, parkSpot, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, BEAM, IDLE_ALPHA, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitBots = api
 })(typeof window !== 'undefined' ? window : globalThis)
