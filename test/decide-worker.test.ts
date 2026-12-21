@@ -2,7 +2,7 @@
 // what went to standard input. No test here runs the real `orca`, so no real bot is ever messaged. Bad controls load a mutated copy of
 // src/ from a temp folder and show the same test going red.
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -23,6 +23,7 @@ type Activate = typeof activate
 /** The worker with one source file edited (a bad control). */
 async function mutated(file: string, from: string, to: string): Promise<Activate> {
   // inside the plugin folder (.orca/ is ignored by git): `orca plugin test` strips TypeScript only for files under the plugin
+  mkdirSync(join(SRC, '..', '.orca'), { recursive: true }) // a fresh clone has no .orca/ until `orca plugin types .`
   const dir = mkdtempSync(join(SRC, '..', '.orca', 'mut-'))
   temps.push(dir)
   cpSync(SRC, dir, { recursive: true })

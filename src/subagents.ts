@@ -27,7 +27,8 @@ const LABEL_MAX = 80
 export type SubState = 'working' | 'finished'
 // workspace: a worker's Orca workspace as `orca orchestration worker-list` names it ("<repo id>::<worktree path>"), when known. Only the
 // worker reads it (to join the worker to its project for the astronaut, bots.ts astronautsOf); it is taken off before a snapshot is posted.
-export type Sub = { id: string; label: string; state: SubState; since: number; kind: 'subagent' | 'worker'; workspace?: string }
+// outcome: a worker whose dispatch link settled as failed (link state failed or failure), for the away card's "failed" line.
+export type Sub = { id: string; label: string; state: SubState; since: number; kind: 'subagent' | 'worker'; workspace?: string; outcome?: 'failed' }
 /** One agent-<id> pair in a subagents folder, as stat and a read of the small meta file saw it. */
 export type SubFile = { id: string; meta: string | null; metaMtimeMs: number | null; jsonlMtimeMs: number | null; jsonlBirthMs: number | null }
 
@@ -120,7 +121,10 @@ export function workersFromItems(stdout: string, now: number, live: Set<string> 
       if (settled === null) {
         if (live ? live.has(ref) : now - started <= WORKER_MAX_MS) out.push({ id: ref, label, state: 'working', since: started, kind: 'worker', ...at })
       }
-      else if (Number.isFinite(settled) && now - settled <= FINISHED_SHOW_MS) out.push({ id: ref, label, state: 'finished', since: settled, kind: 'worker', ...at })
+      else if (Number.isFinite(settled) && now - settled <= FINISHED_SHOW_MS) {
+        const failed = /^fail/i.test(str(k.state)) ? { outcome: 'failed' as const } : {}
+        out.push({ id: ref, label, state: 'finished', since: settled, kind: 'worker', ...at, ...failed })
+      }
     }
   }
   return sortSubs(out)

@@ -13,6 +13,8 @@ const J = (...p: string[]): string => p.join('')
 // [what it is, pattern]. The shipped list is generic on purpose: a public repo must not itself carry a person's names. Add that person's
 // own words (their name, project names, tools) to test/personal-words.local.txt, one per line, case-insensitive: that file is untracked.
 const FORBIDDEN: Array<[string, RegExp]> = [
+  ['a project folder of one person\'s setup', new RegExp(J('tech-lead', '-core'), 'i')],
+  ['the agent title "xo" (as a word, or as part of an identifier such as XO_TITLE or xoTerminalId)', /(^|[^A-Za-z])[xX][oO]([^a-z]|$)/],
   ['a macOS home folder path', new RegExp(J('/Users', '/[A-Za-z0-9._-]+/'))]
 ]
 try {

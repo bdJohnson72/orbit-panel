@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
@@ -10,28 +10,28 @@
   "description": "A calm night-sky view of your Orca agents: a planet per project, a dot per agent, an optional sun in the middle. Anything waiting on you pulses amber.",
   "cover": {
     "path": "assets/cover.jpg",
-    "alt": "Orbit 1.3 on a big monitor: the decide-now drawer open on the left, the sky of planets and bots, and the Out working rail on the right"
+    "alt": "Orbit 1.4: the decide-now drawer open, bots on the rim with amber rings on those that wait on you, and the Out working rail with to-do beads"
   },
   "screenshots": [
     {
       "path": "assets/decide.jpg",
-      "alt": "The decide-now drawer: Herald's card with two questions, a recommended option each and an Open chat link, and rows for Ledger and Scout",
-      "caption": "Decide now: what your bots wait on you for, oldest first"
+      "alt": "The decide-now drawer: the oldest wait as a full card with Hold picked and an undo link, and one-line rows for the other five waits",
+      "caption": "Decide now: pick, undo for 6 seconds, and stay where you are"
     },
     {
-      "path": "assets/overview.jpg",
-      "alt": "The whole sky with the drawer closed to a slim amber tab, bots docked by their projects, and the rail naming five workers",
-      "caption": "A calm sky; the drawer stays a slim tab until you open it"
+      "path": "assets/todo.jpg",
+      "alt": "A worker row hovered in the Out working rail: its card shows the to-do beads, 3 done folded, the current step with its time and the steps to go",
+      "caption": "To-do beads on each worker's rail row"
     },
     {
-      "path": "assets/docked.jpg",
-      "alt": "Scout docked at billing-api, its home project, with its hover card: working 11 minutes, its purpose, its project and five chats",
-      "caption": "A bot bound to a project docks beside it"
+      "path": "assets/rim.jpg",
+      "alt": "Every bot keeps its seat on the outer rim; six that wait on you wear a steady amber ring, and one card is held open with its question",
+      "caption": "Everyone on the rim: waiting on you or working never moves a bot"
     },
     {
-      "path": "assets/scoreboard.jpg",
-      "alt": "The scoreboard's 4 waiting count clicked: the sky shows only the two bots and agents that wait on you",
-      "caption": "Click a count in the scoreboard to show only those"
+      "path": "assets/calm.jpg",
+      "alt": "The sky with every wait answered: the scoreboard says Nothing needs you · 12m and no amber ring is left",
+      "caption": "Nothing needs you: after 10 quiet minutes the scoreboard says so"
     }
   ],
   "engines": { "orca": ">=1.4.259" },

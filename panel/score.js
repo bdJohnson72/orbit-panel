@@ -29,10 +29,35 @@
     return Object.assign({}, snap, {
       inner: keep(snap.inner || []),
       planets: (snap.planets || []).map((p) => Object.assign({}, p, { moons: keep(p.moons) })),
-      bots: (snap.bots || []).filter((b) => keys.has('bot:' + b.id))
+      // a bot's workers ('w:<id>', the away card): when any of its own are named, only those stay in the rail
+      bots: (snap.bots || []).filter((b) => keys.has('bot:' + b.id)).map((b) => {
+        const named = (b.astronauts || []).filter((a) => keys.has('w:' + a.id))
+        return named.length ? Object.assign({}, b, { astronauts: named }) : b
+      })
     })
   }
-  const api = { who, only }
+  // "Nothing needs you" and dusk (docs/DESIGN.md, next idea 2), from the waiting count alone: no new data. quietSince is when the last wait
+  // ended (or when the panel first saw nothing waiting); dayStart is the first wait after a break of BREAK_MS or more with nothing waiting.
+  const MIN = 60000
+  const CALM = { QUIET_MS: 10 * MIN, DUSK_MS: 90 * MIN, DUSK_FULL_MS: 120 * MIN, BREAK_MS: 30 * MIN }
+  function calm(prev, waiting, now) {
+    const s = prev || { quietSince: null, dayStart: null }
+    if (waiting > 0) {
+      const rested = s.quietSince != null && now - s.quietSince >= CALM.BREAK_MS
+      return { quietSince: null, dayStart: s.dayStart == null || rested ? now : s.dayStart }
+    }
+    return { quietSince: s.quietSince == null ? now : s.quietSince, dayStart: s.dayStart }
+  }
+  // { quiet: ms nothing has waited (null under QUIET_MS), dusk: 0..1, 0 before DUSK_MS of deciding, 1 by DUSK_FULL_MS, 0 after a break }
+  function calmView(s, now) {
+    if (!s) return { quiet: null, dusk: 0 }
+    const q = s.quietSince == null ? null : now - s.quietSince
+    const rested = q != null && q >= CALM.BREAK_MS
+    const day = s.dayStart == null || rested ? 0 : now - s.dayStart
+    const dusk = Math.max(0, Math.min(1, (day - CALM.DUSK_MS) / (CALM.DUSK_FULL_MS - CALM.DUSK_MS)))
+    return { quiet: q != null && q >= CALM.QUIET_MS ? q : null, dusk: day >= CALM.DUSK_MS ? dusk : 0 }
+  }
+  const api = { who, only, calm, calmView, CALM }
   if (typeof module === 'object' && module.exports) module.exports = api
   else root.OrbitScore = api
 })(typeof window !== 'undefined' ? window : globalThis)

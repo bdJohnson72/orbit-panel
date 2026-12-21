@@ -319,3 +319,16 @@ test('astronautsOf, controls: no workspace, an unknown one, an undrawn one, or a
   const sub = { ...wk('s', 'repo::/dev/trees/shop/x'), kind: 'subagent' as const }
   assert.deepEqual(astronautsOf([wk('a', undefined), wk('b', 'repo::/dev/other'), wk('c', 'repo::/dev/trees/gone'), sub], homesFx), [])
 })
+
+// ---- stuck workers (the slack cable, 2026-12-19): an astronaut's progressAt is the newest sign it moved: its dispatch start, a status
+// change of an agent in its worktree (agents.list stateStartedAt) or a write to that agent's session transcript (its mtime, activeAt)
+test('astronautsOf: progressAt is the newest of the dispatch start, an agent status change and a transcript write in its worktree', () => {
+  const homes: WsHome[] = [
+    { id: 'w-1', path: '/dev/trees/a', planet: 'p:a', project: 'A', agents: [{ state: 'working', terminalId: 't', since: 1_000, activeAt: 9_000 }] },
+    { id: 'w-2', path: '/dev/trees/b', planet: 'p:a', project: 'A', agents: [{ state: 'working', terminalId: 't', since: 4_000, activeAt: null }] },
+    { id: 'w-3', path: '/dev/trees/c', planet: 'p:a', project: 'A', agents: [] }
+  ]
+  const w = (id: string, ws: string, since: number) => ({ id, label: id, state: 'working' as const, since, kind: 'worker' as const, workspace: ws })
+  const r = astronautsOf([w('x', 'w-1', 500), w('y', 'w-2', 2_000), w('z', 'w-3', 7_000)], homes)
+  assert.deepEqual(r.map((a) => [a.id, a.progressAt]), [['x', 9_000], ['y', 4_000], ['z', 7_000]])
+})

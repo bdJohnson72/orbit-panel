@@ -1,0 +1,107 @@
+{
+  "_about": "Which bot needs the person, and from what. Run by test/needs-parity.test.ts (bots.ts liveOf + botBodies, decide.ts waitsFromItems) and by the AIOS Python mirror (memory scripts/board-server test_panels OrbitSnapshotTests: aios_orbit live_of + bot_bodies, waits_of), so both go red when they disagree. rows are Orca's folder workspaces of the bot (agents.list agents, workspace.list status); facts are what its chat showed (parseAsked, the newest message time); items are `orca bot item list` items. want.state and want.since are the bot body's; want.waits the decide drawer's keys. A bot item that waits on the person rides the decide drawer, not the bot's label.",
+  "cases": [
+    {
+      "name": "asked and unread: red from the chat's last message",
+      "bot": { "id": "b1", "name": "Alpha", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "done", "stateStartedAt": 900 }], "status": { "state": "inactive", "unread": true } }],
+      "items": [],
+      "want": { "state": "needs-you", "since": 1000, "waits": [] }
+    },
+    {
+      "name": "asked and seen: calm once the person opened the chat (the AIOS drift: it kept this red)",
+      "bot": { "id": "b2", "name": "Beta", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "done", "stateStartedAt": 900 }], "status": { "state": "inactive", "unread": false } }],
+      "items": [],
+      "want": { "state": "idle", "since": null, "waits": [] }
+    },
+    {
+      "name": "asked, two chat folders, one still unread: red (seen needs every folder read)",
+      "bot": { "id": "b3", "name": "Gamma", "paused": false, "chats": 2 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [
+        { "agents": [], "status": { "state": "inactive", "unread": false } },
+        { "agents": [], "status": { "state": "inactive", "unread": true } }
+      ],
+      "items": [],
+      "want": { "state": "needs-you", "since": 1000, "waits": [] }
+    },
+    {
+      "name": "asked, unread unknown (no status): red",
+      "bot": { "id": "b4", "name": "Delta", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "done", "stateStartedAt": 900 }], "status": null }],
+      "items": [],
+      "want": { "state": "needs-you", "since": 1000, "waits": [] }
+    },
+    {
+      "name": "asked, no folder workspace listed: red",
+      "bot": { "id": "b5", "name": "Epsilon", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": null,
+      "items": [],
+      "want": { "state": "needs-you", "since": 1000, "waits": [] }
+    },
+    {
+      "name": "a waiting agent stays red after the chat was opened, from the agent's start",
+      "bot": { "id": "b6", "name": "Zeta", "paused": false, "chats": 1 },
+      "facts": { "asked": false, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "waiting", "stateStartedAt": 700 }, { "state": "working", "stateStartedAt": 600 }], "status": { "state": "active", "unread": false } }],
+      "items": [],
+      "want": { "state": "needs-you", "since": 700, "waits": [] }
+    },
+    {
+      "name": "the workspace asks permission with no agent listed: red, no start time",
+      "bot": { "id": "b7", "name": "Eta", "paused": false, "chats": 1 },
+      "facts": { "asked": false, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [], "status": { "state": "permission", "unread": false } }],
+      "items": [],
+      "want": { "state": "needs-you", "since": null, "waits": [] }
+    },
+    {
+      "name": "a running turn wins over the question it asked before",
+      "bot": { "id": "b8", "name": "Theta", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "working", "stateStartedAt": 1100 }], "status": { "state": "working", "unread": true } }],
+      "items": [],
+      "want": { "state": "working", "since": 1100, "waits": [] }
+    },
+    {
+      "name": "the workspace says working with no agent listed: working",
+      "bot": { "id": "b9", "name": "Iota", "paused": false, "chats": 1 },
+      "facts": { "asked": false, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [], "status": { "state": "working", "unread": true } }],
+      "items": [],
+      "want": { "state": "working", "since": null, "waits": [] }
+    },
+    {
+      "name": "paused wins over a waiting agent",
+      "bot": { "id": "b10", "name": "Kappa", "paused": true, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "waiting", "stateStartedAt": 700 }], "status": { "state": "active", "unread": true } }],
+      "items": [],
+      "want": { "state": "paused", "since": null, "waits": [] }
+    },
+    {
+      "name": "an item that waits on the person, chat seen: the bot is calm and the item is in the decide drawer",
+      "bot": { "id": "b11", "name": "Lambda", "paused": false, "chats": 1 },
+      "facts": { "asked": true, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "done", "stateStartedAt": 900 }], "status": { "state": "inactive", "unread": false } }],
+      "items": [
+        { "uid": "u1", "number": 7, "title": "Pick a name", "status": "needs_you", "lastActivityAt": 800, "question": { "eventId": "e1", "questions": [{ "prompt": "Which name?", "options": ["One", "Two"] }] } },
+        { "uid": "u2", "number": 8, "title": "Later", "status": "waiting", "lastActivityAt": 850, "question": { "eventId": "e2" } }
+      ],
+      "want": { "state": "idle", "since": null, "waits": ["b11:u1:e1"] }
+    },
+    {
+      "name": "not asked, nothing running: calm",
+      "bot": { "id": "b12", "name": "Mu", "paused": false, "chats": 1 },
+      "facts": { "asked": false, "lastActivityAt": 1000 },
+      "rows": [{ "agents": [{ "state": "done", "stateStartedAt": 900 }], "status": { "state": "inactive", "unread": true } }],
+      "items": [],
+      "want": { "state": "idle", "since": null, "waits": [] }
+    }
+  ]
+}

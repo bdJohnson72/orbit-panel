@@ -1,4 +1,5 @@
-// Bot-forward layout (Designer round 3 C): a bot's place comes from its state, its workers are drawn once (since 1.1,
+// Bot-forward layout (Designer round 3 C, with concept 2 of 2026-12-20: a bot that needs you no longer moves to a clearing in the
+// middle; it stays where it is, test/rim.test.ts): a bot's place comes from its state, its workers are drawn once (since concept 3, 2026-12-18,
 // as rows in the rail, with one cable per bot in the sky), and a hidden page still draws a frame. The pure rules run from panel/bots.js; the placement, the dedupe and the glide run
 // in the real panel under node (helpers/panel-vm.ts). Each rule has a bad control: the same check against a copy with the rule removed fails.
 import assert from 'node:assert/strict'
@@ -24,25 +25,25 @@ const astro = (id: string, planet: string, state = 'working', workspaceId = 'ws-
 // ---------------------------------------------------------------- the target place, by state
 
 const CASES: Array<[string, any, string]> = [
-  ['needs you', { state: 'needs-you', astronauts: [] }, 'clearing'],
-  ['needs you with workers out (needs you wins)', { state: 'needs-you', astronauts: [astro('w1', 'p:a')] }, 'clearing'],
+  ['needs you: it keeps its rim seat', { state: 'needs-you', astronauts: [] }, 'rim'],
+  ['needs you with workers out: it stays parked by them', { state: 'needs-you', astronauts: [astro('w1', 'p:a')] }, 'parked'],
   ['working with a live worker', { state: 'working', astronauts: [astro('w1', 'p:a')] }, 'parked'],
   ['idle while its workers still run (out working)', { state: 'idle', astronauts: [astro('w1', 'p:a')] }, 'parked'],
-  ['working, chat only', { state: 'working', astronauts: [] }, 'around'],
-  ['working, its only worker done', { state: 'working', astronauts: [astro('w1', 'p:a', 'done')] }, 'around'],
+  ['working, chat only: it keeps its rim seat', { state: 'working', astronauts: [] }, 'rim'],
+  ['working, its only worker done', { state: 'working', astronauts: [astro('w1', 'p:a', 'done')] }, 'rim'],
   ['idle', { state: 'idle' }, 'rim'],
   ['paused, even with workers out (paused wins)', { state: 'paused', astronauts: [astro('w1', 'p:a')] }, 'rim']
 ]
 
-test('placeOf: every state has its place (needs you -> clearing, workers -> parked, chat only -> around, idle and paused -> rim)', () => {
+test('placeOf: every state has its place (workers -> parked; chat-only working, idle, paused and needs you -> rim)', () => {
   for (const [name, bot, want] of CASES) assert.equal(B.placeOf(bot), want, name)
 })
 
-test('bad controls: placeOf with the parked rule removed, or with needs-you not first, gets a case wrong', () => {
+test('bad controls: placeOf with the parked rule removed, or with needs-you sent to the middle (round 3), gets a case wrong', () => {
   const noPark = botsWith("if (liveAstronauts(bot).length > 0) return 'parked'", '')
   assert.ok(CASES.some(([, bot, want]) => noPark.placeOf(bot) !== want))
-  const needLast = botsWith("if (bot.state === 'needs-you') return 'clearing'\n", '')
-  assert.ok(CASES.some(([, bot, want]) => needLast.placeOf(bot) !== want))
+  const middle = botsWith("    if (liveAstronauts(bot).length > 0) return 'parked'", "    if (bot.state === 'needs-you') return 'around'\n    if (liveAstronauts(bot).length > 0) return 'parked'")
+  assert.ok(CASES.some(([, bot, want]) => middle.placeOf(bot) !== want))
 })
 
 test('parkPlanet: the planet with the most live workers; done workers do not count; a tie goes to the first listed', () => {
@@ -89,13 +90,8 @@ async function mixPanel(mutate?: (name: string, src: string) => string, reduced 
   return p
 }
 
-test('panel: needs-you bots sit in the clearing, a bot with workers parks by their planet at 1.35x, chat-only round the clearing, idle on the rim at half size', async () => {
+test('panel: needs-you, chat-only working and idle bots keep their rim seats; a bot with workers parks by their planet at 1.35x', async () => {
   const p = await mixPanel()
-  for (const id of ['bot:n1', 'bot:n2']) {
-    const b = at(p, id)
-    assert.equal(b.where, 'clearing')
-    assert.ok(b.r < 22, `${id} is ${b.r} from the middle`)
-  }
   const pk = at(p, 'bot:pk')
   const beta = at(p, 'p:p-beta')
   assert.equal(pk.where, 'park')
@@ -104,12 +100,8 @@ test('panel: needs-you bots sit in the clearing, a bot with workers parks by the
   const gap = Math.hypot(pk.x - beta.x, pk.y - beta.y) - beta.size - pk.size
   const room = p.run(`OrbitBots.PARK_GAP + OrbitBots.ASTRO_OUT + (ASTRO_PX * 1.2) / sxOf()`)
   assert.ok(Math.abs(gap - room) < 0.01, `parked ${gap} off Beta's edge, room ${room}`)
-  const ch = at(p, 'bot:ch')
-  assert.equal(ch.where, 'around')
-  const clearMax = Math.max(at(p, 'bot:n1').r, at(p, 'bot:n2').r)
-  assert.ok(ch.r > clearMax + 5 && ch.r < 60, `chat-only at ${ch.r}, the clearing out to ${clearMax}`) // just round the clearing, well inside the ring
   const ringR = p.run(`S.byId.get('bot:i1').orbitR`)
-  for (const id of ['bot:i1', 'bot:i2']) {
+  for (const id of ['bot:i1', 'bot:i2', 'bot:n1', 'bot:n2', 'bot:ch']) {
     const b = at(p, id)
     assert.equal(b.where, 'rim')
     assert.ok(Math.abs(b.r - ringR) < 1e-9 && b.scale === B.RIM_SCALE, id)
@@ -119,44 +111,13 @@ test('panel: needs-you bots sit in the clearing, a bot with workers parks by the
 test('bad control: with placeOf always the rim (today), none of the busy bots leaves the ring', async () => {
   const p = await mixPanel((n, s) => (n === 'bots.js' ? s.replace("if (!bot || bot.state === 'paused') return 'rim'", "return 'rim'") : s))
   const ringR = p.run(`S.byId.get('bot:i1').orbitR`)
-  for (const id of ['bot:n1', 'bot:n2', 'bot:pk', 'bot:ch']) assert.ok(Math.abs(at(p, id).r - ringR) < 1e-9, id)
+  for (const id of ['bot:n1', 'bot:n2', 'bot:pk']) assert.ok(Math.abs(at(p, id).r - ringR) < 1e-9, id)
 })
 
-// Three that need you, bunched: they must keep apart (each busy ring clear of the next) and stay in the middle, at many clocks.
-const three = () => bareSky(['a', 'b', 'c'].map((k, i) => botRow('n' + k, 'Need ' + k, i === 1 ? 'satellite' : 'station', 'needs-you')))
-async function worstOverlap(mutate?: (name: string, src: string) => string) {
-  const p = await loadPanel({ w: 440, h: 800, mutate })
-  await p.snap(three())
-  let worst = Infinity
-  for (let t = 0; t < 600; t += 37) {
-    p.frame(t)
-    worst = Math.min(worst, p.run(`(() => {
-      const bs = S.bodies.filter(b => b.kind === 'bot').map(b => [b.x, b.y, OrbitBots.keepOf(b.bot.kind, b.botSize, sxOf())])
-      let m = Infinity
-      for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) m = Math.min(m, Math.hypot(bs[i][0] - bs[j][0], bs[i][1] - bs[j][1]) - bs[i][2] - bs[j][2])
-      return m
-    })()`))
-  }
-  return { worst, maxR: p.run(`Math.max(...S.bodies.filter(b => b.kind === 'bot').map(b => Math.hypot(b.x, b.y)))`) }
-}
-
-test('the clearing keeps 3 bots that need you apart (busy rings clear) and in the middle, at every clock', async () => {
-  const r = await worstOverlap()
-  assert.ok(r.worst >= 0, `rings overlap by ${-r.worst}`)
-  assert.ok(r.maxR < 30, `one drifted ${r.maxR} out`)
-})
-
-test('bad control: with every clearing spot at the middle and the bots left out of the field, they pile up', async () => {
-  const r = await worstOverlap((n, s) => {
-    if (n === 'bots.js') return s.replace('if (n === 1 && !(base > 0)) return [{ x: 0, y: 0 }]', 'return Array.from({ length: n }, () => ({ x: 0, y: 0 }))')
-    if (n === 'orbit.js') return s.replace('...inner.map((b) => ({ x: b.x, y: b.y, r: keepB(b) }))', '').replace('[...planets, ...inner].forEach', 'planets.forEach')
-    return s
-  })
-  assert.ok(r.worst < 0)
-})
+// Many that need you keep apart on the rim, at 1920 and 800 px: test/rim.test.ts (it replaced the clearing's spacing tests).
 
 test('each worker is drawn once: a row in the rail, not a dot on its planet, a moon on its bot or an astronaut in the sky; plain sessions stay dots', async () => {
-  // since 1.1: the astronauts moved from the sky to the rail; the sky keeps one cable per bot
+  // concept 3 (2026-12-18): the astronauts moved from the sky to the rail; the sky keeps one cable per bot
   const p = await mixPanel()
   const moonletIds = p.run(`S.bodies.filter(b => b.kind === 'moonlet').map(b => b.id)`) as string[]
   assert.ok(!moonletIds.includes('a:b3'), 'the worktree b2 agent is a worker now') // b2's only agent
@@ -209,30 +170,38 @@ test('the planet card names its own agents and the workers out on it apart', asy
 const step = (p: Panel, t: number, dt: number) => {
   for (let k = 0; k < Math.round(dt / 0.1); k++) p.run(`S.clock = ${t}; S.t = ${t}; S.lastDraw = 0; S.last = 1000; S.raf = 0; frame(1100)`)
 }
-async function moveFromRim(reduced: boolean, mutate?: (name: string, src: string) => string) {
+// The move: idle in its rim seat, then a worker goes out on Beta and it parks there (a chat-only turn keeps the seat since 2026-12-21).
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y)
+async function moveToPark(reduced: boolean, mutate?: (name: string, src: string) => string) {
   const p = await loadPanel({ w: 440, h: 800, reduced, mutate })
   await p.snap(bareSky([botRow('m', 'Mover', 'station', 'idle')]))
   p.frame(40)
-  const rim = at(p, 'bot:m').r
-  await p.snap(bareSky([botRow('m', 'Mover', 'station', 'needs-you')]))
+  const rim = at(p, 'bot:m')
+  await p.snap(bareSky([botRow('m', 'Mover', 'station', 'working', [astro('w1', 'p:p-beta')])]))
   step(p, 40, 0.8)
-  return { rim, now: at(p, 'bot:m').r, mix: p.run(`S.glide.get('bot:m').mix`) }
+  const mid = at(p, 'bot:m')
+  const mix = p.run(`S.glide.get('bot:m').mix`)
+  step(p, 40, 3)
+  return { rim, mid, mix, end: at(p, 'bot:m') }
 }
 
-test('full motion: a bot that comes to need you glides in from the rim (part way after 0.8 s)', async () => {
-  const { rim, now } = await moveFromRim(false)
-  assert.ok(now < rim - 10 && now > 10, `${now} of ${rim}`)
+test('full motion: a bot whose worker goes out glides from its rim seat to its planet (part way after 0.8 s)', async () => {
+  const { rim, mid, mix, end } = await moveToPark(false)
+  assert.equal(end.where, 'park')
+  assert.ok(mix > 0 && mix < 1, `mix ${mix}`)
+  assert.ok(dist(mid, rim) > 10 && dist(mid, end) > 10, `${dist(mid, rim)} from the rim, ${dist(mid, end)} to go`)
 })
 
-test('reduced motion: the same bot jumps to the middle, with no easing (only the field nudges it off the exact centre)', async () => {
-  const { now, mix } = await moveFromRim(true)
+test('reduced motion: the same bot jumps to its planet, with no easing', async () => {
+  const { rim, mid, mix, end } = await moveToPark(true)
   assert.equal(mix, 1)
-  assert.ok(now < 2, `${now}`)
+  assert.ok(dist(rim, end) > 10)
+  assert.ok(dist(mid, end) < 1e-6, `${dist(mid, end)}`)
 })
 
 test('bad control: a glide that ignores reduced motion eases there too', async () => {
-  const { rim, now } = await moveFromRim(true, (n, s) => (n === 'bots.js' ? s.replace('if (!prev || still) return', 'if (!prev) return') : s))
-  assert.ok(now > 1 && now < rim)
+  const { mid, end } = await moveToPark(true, (n, s) => (n === 'bots.js' ? s.replace('if (!prev || still) return', 'if (!prev) return') : s))
+  assert.ok(dist(mid, end) > 10)
 })
 
 test('glide: a change of place starts from where the bot is drawn and lands exactly on its target; still or a first sight jumps', () => {
@@ -359,7 +328,7 @@ test('bad controls: names that keep off only the hub, or labels that ignore plan
   assert.ok(noPlanets.labels > 10, `${noPlanets.labels}`)
 })
 
-// Real Orca shot, 2026-12-16: a bot's astronaut sat on the name of the planet it works by. The astronauts are in the rail now (since 1.1);
+// Real Orca shot, 2026-12-16: a bot's astronaut sat on the name of the planet it works by. The astronauts are in the rail now (concept 3);
 // what sits by the planet is the cable's count badge, on the bot's busy ring, inside the wing span that names already keep off (a rule
 // for the badge alone could not be made to fail at 440, 800 or 1920 px, so there is none; this test guards the outcome).
 async function namesOnBadges(mutate?: (name: string, src: string) => string) {

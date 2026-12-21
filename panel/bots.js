@@ -14,7 +14,8 @@
 //              it with two sonar rings rippling out every 2.2 s, a strong halo, the wheel turning, the windows breathing, the beacon.
 //   needs-you: calm (Orbit 1.3): a steady amber ring with a small amber dot on it, at the busy ring's size. No halo, no ripples, no
 //              beacon; it is the same at every moment, so it never pulls the eye the way the old red throb did.
-//              (orbit.js adds a label under a working or needs-you bot: its name, the state and how long.)
+//              (orbit.js adds a label under a working bot: its name, the state and how long. A bot that needs you has none:
+//              the ring, the edge tab and the drawer say it, concept 2, 2026-12-20.)
 //   idle:      still and dimmed, windows and beacon lit.   paused: grey and dimmer, no lights, no halo.
 //   Reduced motion: the rings are drawn once at fixed sizes and nothing ripples or throbs.
 // The fixed parts are drawn once into sprites (by kind, state and size); a frame copies three or four sprites and a few lights.
@@ -506,20 +507,26 @@
   }
 
 
-  // ------------------------------------------------------------ where a bot sits (Designer round 3 C, 2026-12-16: "bot-forward")
+  // ------------------------------------------------------------ where a bot sits (Designer concept 2, "Everyone on the rim", 2026-12-20)
   // A bot's place says what it is doing. Its target, by state:
-  //   needs you (red)                    -> the clearing in the middle of the sky. Two or more there are kept apart (centreSpots, and
-  //                                         the panel runs them through field.js with the planets). None there: the middle is empty sky.
+  //   bound to a drawn project           -> docked beside that planet, whatever its state (Orbit 1.2).
+  //   needs you                          -> wherever it already is: needing you never moves a bot. The steady amber ring on it says it
+  //                                         waits; the edge tab and the drawer carry the words. With workers out it stays parked with
+  //                                         its cable; otherwise it keeps its rim seat.
   //   working with live workers          -> parked beside the planet where most of its live workers are, at PARK_SCALE, label on.
-  //   working with no live worker        -> just round the clearing (a chat-only turn).
-  //   idle or paused                     -> the outer ring at RIM_SCALE (half size), no label unless hovered (planBots).
-  // An idle bot whose workers still run is out working too: it parks. Paused wins over everything; needs you over workers.
+  //   working with no live worker        -> its rim seat, like idle (2026-12-21: a chat-only turn no longer drifts to the ring round
+  //                                         the middle, AROUND_R; orbit.js still places an 'around' bot, for the bad controls only).
+  //   idle or paused                     -> its rim seat at RIM_SCALE, no label (the hover card names it).
+  // Round 3 C (2026-12-16) put a bot that needs you in a clearing in the middle. It was undone on 2026-12-20: six or more piled up
+  // there, and the edge tab and drawer had since become the one needs-you voice (docs/DESIGN.md).
+  // An idle bot whose workers still run is out working too: it parks. Paused wins over everything.
   // Under full motion a bot glides from one place to the next over GLIDE_S; under reduced motion it jumps.
   const PARK_SCALE = 1.35
   const DOCK_SCALE = 0.8 // a docked bot at rest: smaller than a busy one, larger than the rim's quiet fleet
-  const RIM_SCALE = 0.5 // a resting bot on the outer ring is drawn at half size, so a quiet fleet makes a quiet rim
+  const RIM_SCALE = 0.375 // a bot in its rim seat: three quarters of the old half size, so 15 seats fit the rim at 800 px
+  const RIM_T = T0 // one orbit period for every rim seat, so the seats stay evenly spaced as they turn
   const GLIDE_S = 2.4
-  const AROUND_R = 27 // the ring just round the clearing (world units), inside the first planet orbit (44) when nothing is in the middle
+  const AROUND_R = 27 // the ring round the middle of the sky (world units), inside the first planet orbit (44)
   const PARK_GAP = 3 // between a parked bot's reach and its planet's edge
   const PARK_TURNS = 24 // a parked bot's spots round its planet: half a turn in this many steps each way
   const PARK_STEPS = 4 // when no spot round its planet is clear, it steps outward this many times (each step: its reach)
@@ -529,17 +536,15 @@
   function liveAstronauts(bot) {
     return (bot && Array.isArray(bot.astronauts) ? bot.astronauts : []).filter(live)
   }
-  // home: the body a bound bot docks at (Orbit 1.2, "Docked at home"): its first bound project the sky draws, or null. A bound
+  // home: the body a bound bot docks at (Orbit 1.2, concept 2 "Docked at home"): its first bound project the sky draws, or null. A bound
   // bot never sits on the rim: it docks beside home whether idle, working, needs you, paused or with workers out (they may be away: a
-  // cable says so). Only an unbound bot that needs you goes to the clearing.
+  // cable says so).
   function placeOf(bot, home) {
     if (home && bot && bot.state === 'paused') return 'docked'
     if (!bot || bot.state === 'paused') return 'rim'
     // one that needs you stays at its dock with the needs-you marker on it (picked 2026-12-18)
     if (home) return 'docked'
-    if (bot.state === 'needs-you') return 'clearing'
     if (liveAstronauts(bot).length > 0) return 'parked'
-    if (bot.state === 'working') return 'around'
     return 'rim'
   }
   // The planet (body id) where the bot has the most live workers; a tie goes to the one listed first.
@@ -560,18 +565,7 @@
   function keepOf(kind, size, u) {
     return Math.max(size * (kind === 'station' ? 1.25 : 2.1), u > 0 ? BUSY_MIN_PX / u : 0) * 1.2
   }
-  // n spots in the clearing round (0, 0), base: the least distance from the middle (0 with nothing there; past the sun's system with a
-  // sun). One bot with nothing in the middle sits on it; more sit on a circle wide enough that neighbours are 2.2 keeps apart.
-  function centreSpots(n, base, keep) {
-    if (n <= 0) return []
-    if (n === 1 && !(base > 0)) return [{ x: 0, y: 0 }]
-    const r = Math.max(base || 0, n > 1 ? (keep * 2.2) / (2 * Math.sin(Math.PI / n)) : 0)
-    return Array.from({ length: n }, (_, i) => {
-      const a = Math.PI + (i * TAU) / n
-      return { x: Math.cos(a) * r, y: Math.sin(a) * r }
-    })
-  }
-  // n spots on the ring just round the clearing, the first below the middle.
+  // n spots on the ring round the middle of the sky, the first below the middle.
   function aroundSpots(n, r) {
     return Array.from({ length: n }, (_, i) => {
       const a = Math.PI / 2 + (i * TAU) / n
@@ -835,7 +829,7 @@
     ctx.restore()
   }
 
-  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, centreSpots, aroundSpots, parkSpot, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, BEAM, IDLE_ALPHA, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
+  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, aroundSpots, parkSpot, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, RIM_T, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, BEAM, IDLE_ALPHA, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitBots = api
 })(typeof window !== 'undefined' ? window : globalThis)

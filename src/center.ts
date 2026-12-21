@@ -57,5 +57,5 @@ export function sunLabel(c: Center, o: { projectName: string | null; running: bo
   return o.running ? base : `${base} offline`
 }
 
-/** Same title, whatever the case: "Lead" and "lead" are one agent. */
+/** Same title, whatever the case: "Captain" and "captain" are one agent. */
 export const sameTitle = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()

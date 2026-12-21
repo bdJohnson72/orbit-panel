@@ -1,4 +1,4 @@
-/* The night-sky palette: --bg-0..3 (navy), --line-1, --fg-1..3, --accent (working cyan), --hot (needs you, amber), --lilac (lilac),
+/* The night-sky palette: --bg-0..3 (navy), --line-1, --fg-1..3, --accent (working cyan), --hot (needs you, amber), --captain (lilac),
    --idle, --slot-low, and soft green (--done) for a finished agent. */
 :root {
   --bg-0: #05070d; --bg-1: #0a0e18; --bg-2: #0f1424; --bg-3: #161c30;
@@ -6,7 +6,7 @@
   --fg-1: #e9eef8; --fg-2: #98a4bd; --fg-3: #7a86a0;
   --accent: #7fdcff; --accent-glow: rgba(127, 220, 255, 0.35);
   --hot: #ffa257; --hot-glow: rgba(255, 148, 66, 0.35);
-  --lilac: #b99aff; --idle: #5d6884; --slot-low: #8a93a8;
+  --captain: #b99aff; --idle: #5d6884; --slot-low: #8a93a8;
   --done: #8fe3b4;
   --shadow-card: 0 12px 40px -16px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(150, 180, 255, 0.06) inset;
   --font: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -23,6 +23,9 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .back:hover { background: var(--bg-3); }
 /* the sky is one canvas (mockup D); the stage gives it the leftover height */
 .stage { position: relative; flex: 1; min-height: 0; }
+/* dusk (docs/DESIGN.md): after about 90 min of deciding a faint rose warmth rises from the bottom of the sky; opacity 0..1 from orbit.js */
+.dusk { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, rgba(226, 132, 112, 0.16), rgba(226, 132, 112, 0.05) 30%, transparent 55%); }
+.dusk[hidden] { display: none; }
 #sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; }
 .empty { position: absolute; left: 0; right: 0; top: 40%; z-index: 2; margin: 0 auto; max-width: 260px; padding: 0 16px; text-align: center; color: var(--fg-2); font-size: 14px; line-height: 1.4; pointer-events: none; }
 .empty[hidden] { display: none; }
@@ -62,7 +65,7 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .card .st { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg-2); margin-bottom: 6px; }
 .card .st b { font-weight: 500; }
 .card .st.need b { color: var(--hot); } .card .st.working b { color: var(--accent); } .card .st.done b { color: var(--done); }
-.card .st.bot-working b { color: #d6c4ff; } .card .st.bot-needs-you b { color: #ff485c; } .card .st.bot-idle b { color: var(--fg-2); } .card .st.bot-paused b { color: var(--fg-3); }
+.card .st.bot-working b { color: #d6c4ff; } .card .st.bot-needs-you b { color: rgb(255, 184, 92); } .card .st.bot-idle b { color: var(--fg-2); } .card .st.bot-paused b { color: var(--fg-3); }
 .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
 .card dt { color: var(--fg-3); } .card dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; font-family: var(--mono); font-size: 14px; }
 .card ul.subs { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid rgba(150, 164, 189, 0.18); display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
@@ -70,19 +73,24 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .card ul.subs li .d { flex: 1; min-width: 0; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card ul.subs li .w { flex: none; color: var(--accent); white-space: nowrap; } .card ul.subs li.fin .w { color: var(--done); } .card ul.subs li.fin .d { color: var(--fg-3); }
 .card .note { margin-top: 6px; color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
+.card .ask { color: var(--fg-1); margin-bottom: 4px; overflow-wrap: anywhere; }
+.card .where { color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
+/* Label size (the labelSize setting, orbit.js setLabelSize): default is the sizes above; small and large resize the hover card */
+[data-labels="small"] .card { font-size: 13px; } [data-labels="small"] .card h3 { font-size: 14px; } [data-labels="small"] .card dd { font-size: 13px; }
+[data-labels="large"] .card { font-size: 19px; max-width: 360px; } [data-labels="large"] .card h3 { font-size: 20px; } [data-labels="large"] .card dd { font-size: 17px; } [data-labels="large"] .card ul.subs li, [data-labels="large"] .card .note { font-size: 16px; }
 
-/* ---- The sheet the settings view opens in (class tray). Same card material as the hover card (bg-2, line-1, radius 12, shadow-card). ---- */
-.tray { position: absolute; z-index: 8; left: 8px; right: 8px; top: 38px; max-height: calc(100% - 46px); display: flex; flex-direction: column; background: rgba(10, 14, 24, 0.97); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; animation: tray-in 160ms ease-out; }
-.reduced .tray { animation: none; }
-@media (prefers-reduced-motion: reduce) { .tray { animation: none; } }
-@keyframes tray-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.tray-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
-.tray-head h2 { margin: 0; flex: 1; font-size: 13px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-2); }
-.tray-x { background: transparent; color: var(--fg-2); border: 1px solid var(--line-1); border-radius: 6px; font: inherit; font-size: 13px; padding: 2px 8px; cursor: pointer; }
-.tray-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.tray-x:hover { background: var(--bg-3); }
-.tray-empty { color: var(--fg-3); padding: 14px 2px; font-size: 13px; }
-.tray[hidden] { display: none; }
+/* ---- The sheet the settings view opens in. Same card material as the hover card (bg-2, line-1, radius 12, shadow-card). ---- */
+.sheet { position: absolute; z-index: 8; left: 8px; right: 8px; top: 38px; max-height: calc(100% - 46px); display: flex; flex-direction: column; background: rgba(10, 14, 24, 0.97); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; animation: sheet-in 160ms ease-out; }
+.reduced .sheet { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.sheet-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.sheet-head h2 { margin: 0; flex: 1; font-size: 13px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-2); }
+.sheet-x { background: transparent; color: var(--fg-2); border: 1px solid var(--line-1); border-radius: 6px; font: inherit; font-size: 13px; padding: 2px 8px; cursor: pointer; }
+.sheet-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sheet-x:hover { background: var(--bg-3); }
+.sheet-empty { color: var(--fg-3); padding: 14px 2px; font-size: 13px; }
+.sheet[hidden] { display: none; }
 
 /* ---- Settings view (control panel). Opaque card on Orca's own theme variables (--orca-*, with the dark night-sky tokens as the fallback),
    so it follows Orca's light or dark theme; the sky behind it stays a night sky. ---- */
@@ -90,9 +98,9 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .gear:hover, .gear[aria-expanded="true"] { background: var(--bg-3); color: var(--fg-1); }
 .gear:focus-visible, .set-check input:focus-visible, .set-range:focus-visible, .set-select:focus-visible, .set-text:focus-visible, .set-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings { background: var(--orca-card, #0f1424); color: var(--orca-card-foreground, var(--fg-1)); border-color: var(--orca-border, var(--line-1)); }
-.settings .tray-head h2, .settings .set-h { color: var(--orca-muted-foreground, var(--fg-2)); }
-.settings .tray-x { color: var(--orca-card-foreground, var(--fg-1)); border-color: var(--orca-input, var(--line-1)); }
-.settings .tray-x:hover { background: var(--orca-muted, var(--bg-3)); }
+.settings .sheet-head h2, .settings .set-h { color: var(--orca-muted-foreground, var(--fg-2)); }
+.settings .sheet-x { color: var(--orca-card-foreground, var(--fg-1)); border-color: var(--orca-input, var(--line-1)); }
+.settings .sheet-x:hover { background: var(--orca-muted, var(--bg-3)); }
 .set-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 14px; }
 .set-sec { display: flex; flex-direction: column; gap: 6px; }
 .set-h { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; }
@@ -119,7 +127,7 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .gear[hidden], .settings[hidden] { display: none; }
 .set-range { width: 100%; min-height: 30px; margin: 2px 0; accent-color: var(--accent); }
 
-/* ---- Orbit 1.1: the "Out working" rail. Docked on the right of a big panel (orbit.js sets its width); in the sidebar it
+/* ---- Concept 3 (2026-12-18): the "Out working" rail. Docked on the right of a big panel (orbit.js sets its width); in the sidebar it
    opens over the sky from the header's toggle. One card per busy project, one row per worker, each row placed by rail.js layout(). ---- */
 .rail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: rgba(9, 12, 28, 0.66); border-left: 1px solid rgba(190, 200, 240, 0.14); padding: 14px 14px 10px; }
 .rail.over { background: rgba(9, 12, 28, 0.94); box-shadow: var(--shadow-card); border-radius: 12px 0 0 12px; }
@@ -134,12 +142,42 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .rail-card h4 { position: absolute; left: 80px; right: 14px; top: 16px; margin: 0; color: var(--fg-1); font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rail-card .from { position: absolute; left: 80px; right: 14px; top: 42px; color: var(--fg-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rail-card .from .home { color: rgb(255, 214, 150); }
-.rail-row { position: absolute; left: 6px; right: 6px; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-1); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.rail-row { position: absolute; left: 6px; right: 6px; height: 50px; display: flex; align-items: flex-start; gap: 10px; padding: 4px 10px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-1); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .rail-row:hover, .rail-row:focus-visible { background: rgba(127, 220, 255, 0.08); outline: none; }
 .rail-row canvas { flex: none; width: 26px; height: 30px; }
 .rail-row .task { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-labels="small"] .rail-row { font-size: 13px; } [data-labels="large"] .rail-row { font-size: 19px; } /* the rows' Label size */
+[data-labels="small"] .rail-row .state { font-size: 13px; } [data-labels="large"] .rail-row .state { font-size: 17px; } /* the state, "no progress 42m" included */
 .rail-row .state { flex: none; font-size: 13px; color: var(--accent); }
+/* a stuck worker (the slack cable): its row tops the card, dimmed, with an amber "no progress 42m" */
+.rail-row.stuck { background: rgba(255, 184, 92, 0.07); } .rail-row.stuck canvas, .rail-row.stuck .task { opacity: 0.55; } .rail-row.stuck .state { color: rgb(255, 184, 92); }
 .rail-row.needs-you .state { color: var(--hot); } .rail-row.done .state { color: var(--done); } .rail-row.done .task { color: var(--fg-3); }
+/* To-do beads (Designer's cards concept 2, 2026-12-19): a row's second line and the hover card. One bead per step: filled done, ringed
+   now (in the row's state colour: cyan working, amber stuck or needs you), empty to go, dashed added later. Nothing here moves. */
+.rail-row .todo-line { position: absolute; left: 44px; right: 10px; bottom: 5px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); min-width: 0; }
+.todo-line .step { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.todo-line .count, .todo-line .more, .todo-head .more { flex: none; color: var(--fg-3); white-space: nowrap; }
+.todo-line .todo-none { color: var(--fg-3); opacity: 0.8; }
+.beads { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+.bead { display: inline-block; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; }
+.bead.done { background: rgba(206, 212, 234, 0.75); }
+.bead.now { border: 2px solid var(--accent); background: radial-gradient(circle, var(--accent) 0 35%, transparent 40%); width: 10px; height: 10px; }
+.rail-row.stuck .bead.now, .rail-row.needs-you .bead.now { border-color: rgb(255, 184, 92); background: radial-gradient(circle, rgb(255, 184, 92) 0 35%, transparent 40%); }
+.bead.todo { border: 1px solid rgba(190, 198, 228, 0.45); }
+.bead.todo.added { border-style: dashed; border-color: rgba(206, 212, 234, 0.6); }
+.rail-row.win { background: rgba(143, 227, 180, 0.06); } .rail-row.win .bead.done { background: var(--done); } .rail-row.win .step { color: var(--done); }
+[data-labels="large"] .rail-row { height: 62px; } [data-labels="large"] .rail-row .todo-line { font-size: 16px; bottom: 6px; } [data-labels="large"] .bead { width: 10px; height: 10px; } [data-labels="large"] .bead.now { width: 12px; height: 12px; }
+.card .todo-card { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(150, 164, 189, 0.18); font-size: 13px; }
+.card .todo-card.none { color: var(--fg-3); }
+.card .todo-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; } .card .todo-head .count { margin-left: auto; color: var(--fg-2); white-space: nowrap; }
+.card .todo-card.win .count, .card .todo-card.win .bead.done { color: var(--done); background-color: var(--done); } .card .todo-card.win .count { background: none; }
+.card ul.todo { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.card ul.todo li { display: flex; min-width: 0; gap: 8px; color: var(--fg-2); }
+.card ul.todo li.fold { color: var(--fg-3); }
+.card ul.todo li .m { flex: none; width: 12px; color: var(--fg-3); } .card ul.todo li.now .m { color: var(--accent); }
+.card ul.todo li .d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .card ul.todo li.now .d { color: var(--fg-1); font-weight: 600; }
+.card ul.todo li .w { flex: none; color: var(--fg-3); white-space: nowrap; }
+[data-labels="large"] .card .todo-card { font-size: 16px; }
 .rail-empty { color: var(--fg-3); font-size: 14px; padding: 6px 4px; margin: 0; }
 .rail-note { color: var(--fg-3); font-size: 13px; margin: 10px 4px 0; }
 .rail-btn { background: transparent; color: #d6c4ff; border: 1px solid rgba(190, 168, 250, 0.45); border-radius: 999px; font: inherit; font-size: 13px; padding: 2px 9px; cursor: pointer; white-space: nowrap; }
@@ -150,6 +188,8 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .dock-key { display: inline-block; width: 14px; height: 7px; margin-right: 6px; vertical-align: 0; border-top: 1.5px solid rgba(255, 214, 150, 0.75); border-radius: 50% 50% 0 0; }
 .cable-key { display: inline-flex; align-items: center; margin-right: 6px; vertical-align: -2px; font-style: normal; }
 .cable-key::before { content: ""; width: 14px; height: 2px; background: rgba(214, 200, 255, 0.85); }
+.slack-key { display: inline-block; width: 16px; height: 6px; margin-right: 6px; border-bottom: 2px dashed rgba(214, 200, 255, 0.5); border-radius: 0 0 50% 50%; position: relative; }
+.slack-key::after { content: ""; position: absolute; right: -4px; top: -3px; width: 5px; height: 5px; border-radius: 50%; background: rgb(255, 162, 87); }
 .cable-key b { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid rgba(127, 220, 255, 0.9); color: #dff7ff; font-size: 10px; font-weight: 600; }
 
 /* Orbit 1.3: the decide-now drawer (panel/decide.js). Closed: a slim amber edge tab on the left of the sky, 26 x 128 px, no glow, no
@@ -183,6 +223,8 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .dopt:disabled { opacity: 0.45; cursor: default; }
 .dro { margin: 0 0 6px; color: var(--fg-2); font-size: 13px; }
 .dsent { margin: 0 0 6px; color: var(--done); font-size: 13px; }
+.dpend { margin: 0 0 6px; color: var(--fg-2); font-size: 13px; }
+.dundo { background: none; border: 0; padding: 0 2px; color: rgb(127, 220, 255); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
 .dnote { margin: 4px 0; color: rgb(255, 196, 140); font-size: 13px; }
 .dfoot { margin: 6px 0 0; color: var(--fg-3); font-size: 13px; }
 .dfoot.sends { color: rgba(127, 220, 255, 0.8); }
@@ -199,8 +241,10 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .score-n.working.some::before { background: var(--accent); }
 .score-n.waiting.some::before { background: rgb(255, 184, 92); }
 .score-n.failing.some::before { background: rgb(255, 110, 110); }
+.score-n.stuck { color: rgb(255, 184, 92); } .score-n.stuck::before { background: rgb(255, 184, 92); } .score-n[hidden] { display: none; }
 .score-n:hover, .score-n:focus-visible { border-color: rgba(190, 200, 240, 0.25); outline: none; }
 .score-n.on { border-color: rgba(190, 200, 240, 0.45); color: var(--fg-1); }
+.score-calm { color: rgba(196, 204, 228, 0.72); font-size: 13px; padding: 1px 7px; } .score-calm[hidden] { display: none; }
 .score-down { color: rgb(255, 128, 128); font-size: 13px; margin-left: 4px; }
 .score-down[hidden] { display: none; }
 .score-list { position: absolute; right: 52px; top: 34px; z-index: 8; min-width: 220px; max-width: 320px; padding: 10px 12px; background: rgba(14, 17, 36, 0.97); border: 1px solid rgba(190, 200, 240, 0.25); border-radius: 8px; box-shadow: var(--shadow-card); }
@@ -208,3 +252,41 @@ footer { display: flex; gap: 12px; justify-content: center; padding: 0 12px 10px
 .score-list-head { color: rgb(255, 184, 92); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 .score-list-row { color: var(--fg-1); font-size: 13px; padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .score-list-more, .score-list-hint { color: var(--fg-3); font-size: 13px; margin-top: 4px; }
+.set-num { width: 5.5em; flex: none; }
+/* Since you left (2026-12-19): the away card on top of the rail. Open: a title, one line per kind of change (grey, amber for new waits
+   and stuck, red only for failed), names cut off on one line. Folded: one line that wraps rather than overflows in the sidebar. */
+.away { position: absolute; top: 12px; right: 14px; z-index: 4; box-sizing: border-box; padding: 10px 12px 8px; background: rgba(18, 22, 44, 0.92); border: 1px solid rgba(190, 200, 240, 0.22); border-radius: 12px; box-shadow: var(--shadow-card); color: var(--fg-1); }
+.away[hidden] { display: none; }
+.away.folded { padding: 0; background: rgba(18, 22, 44, 0.8); border-color: rgba(190, 200, 240, 0.14); box-shadow: none; }
+.away-head { display: flex; align-items: baseline; padding: 0 22px 6px 2px; }
+.away-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.away-x { position: absolute; top: 6px; right: 8px; background: transparent; border: 0; color: var(--fg-3); font: inherit; font-size: 17px; line-height: 1; padding: 2px 4px; cursor: pointer; }
+.away-x:hover, .away-x:focus-visible { color: var(--fg-1); outline: none; }
+.away-line { display: flex; align-items: baseline; gap: 0; width: 100%; min-width: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--fg-1); font: inherit; font-size: 14px; padding: 3px 4px; text-align: left; cursor: pointer; }
+.away-line::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 8px 1px 2px; border-radius: 50%; background: rgba(150, 156, 180, 0.6); align-self: center; }
+.away-line b { font-weight: 600; flex: none; }
+.away-line .what { flex: none; white-space: pre; }
+.away-line .names { flex: 1; min-width: 0; margin-left: 8px; color: var(--fg-3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.away-line:hover, .away-line:focus-visible, .away-line.on { border-color: rgba(190, 200, 240, 0.3); outline: none; }
+.away-line.failed { color: rgb(255, 128, 128); } .away-line.failed::before { background: rgb(255, 110, 110); }
+.away-line.waits::before, .away-line.stuck::before { background: rgb(255, 184, 92); }
+.away-line.stuck { color: rgb(255, 184, 92); }
+.away-hint { color: var(--fg-3); font-size: 13px; margin: 4px 2px 0; }
+.away-fold { display: flex; flex-wrap: wrap; align-items: baseline; width: 100%; background: transparent; border: 0; border-radius: 12px; color: rgba(196, 204, 228, 0.78); font: inherit; font-size: 13px; padding: 7px 12px; text-align: left; cursor: pointer; }
+.away-fold .sep { white-space: pre; }
+.away-fold .part { white-space: nowrap; }
+.away-fold .part.failed { color: rgb(255, 128, 128); } .away-fold .part.stuck, .away-fold .part.waits { color: rgb(255, 184, 92); }
+.away-fold .chev { margin-left: auto; padding-left: 8px; }
+/* the away card's Label size (labelSize): small keeps 13 px as the floor; the names under a line stay a step smaller */
+[data-labels="small"] .away-title { font-size: 14px; } [data-labels="small"] .away-line { font-size: 13px; } [data-labels="small"] .away-fold { font-size: 13px; }
+[data-labels="large"] .away-title { font-size: 20px; } [data-labels="large"] .away-line { font-size: 18px; } [data-labels="large"] .away-fold { font-size: 16px; } [data-labels="large"] .away-line .names, [data-labels="large"] .away-hint { font-size: 16px; }
+/* a decide round: the focused card, its numbered options, the keys line and the small win (still under still sky) */
+.dcard.focus { border-color: rgba(127, 220, 255, 0.45); }
+.dopt[data-n]::before { content: attr(data-n); display: inline-block; min-width: 1.2em; margin-right: 6px; padding: 0 3px; border-radius: 3px; background: rgba(127, 220, 255, 0.14); color: rgb(127, 220, 255); font-size: 13px; text-align: center; }
+.dkeys { margin: 2px 2px 0; color: var(--fg-3); font-size: 13px; }
+.dwin { margin: 0 2px 10px; color: var(--done); font-size: 14px; }
+.dwin.rise { animation: dwin-rise 0.6s ease-out 1; }
+@keyframes dwin-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dwin.rise { animation: none; } }
+.card ul.todo li.blocked .w { color: rgb(255, 184, 92); }
+.card ul.todo li .w { max-width: 55%; overflow: hidden; text-overflow: ellipsis; }

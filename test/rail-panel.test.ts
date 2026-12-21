@@ -1,4 +1,4 @@
-// The rail in the real panel (helpers/panel-vm.ts): on a big monitor the system fills the left and the "Out working" rail docks on the
+// Concept 3 in the real panel (helpers/panel-vm.ts): on a big monitor the system fills the left and the "Out working" rail docks on the
 // right; in the sidebar the rail waits behind a toggle. Workers are rows in the rail, never astronauts in the sky; the sky shows one cable
 // per busy bot with a count, and a person's own agents sit on the far side of the planet from that cable. Each rule has a bad control.
 import assert from 'node:assert/strict'
@@ -79,6 +79,47 @@ test('the rail: one card per busy project, one row per worker at its own spot; a
   p.run(`S.railRows.get('s2').fire('click', {})`)
   await new Promise((r) => setImmediate(r))
   assert.deepEqual(JSON.parse(JSON.stringify(p.posted.filter(([n]) => n === 'orbit.focus').pop())), ['orbit.focus', { terminalId: 'term-s2' }])
+})
+
+// A worker with no terminal pane still takes you to it: its workspace (where its chat tab is) when Orbit knows one, otherwise its bot's
+// chat; a workspace Orca no longer lists falls back to the bot's chat too. The row's hint says which before the click.
+async function noPane(mutate?: Mutate, reveal: { opened: boolean } = { opened: true }) {
+  const s = cluttered()
+  const sales = s.bots.find((b: any) => b.id === 'sales')
+  sales.astronauts[1].terminalId = null // s2: a chat worker in its own workspace
+  sales.astronauts[2].terminalId = null // s3: a chat worker Orbit has no workspace for
+  sales.astronauts[2].workspaceId = ''
+  const p = await loadPanel({ w: BIG[0], h: BIG[1], mutate })
+  p.run(`orca.plugin.request = ((req) => async (n, d) => n === 'orbit.reveal' ? (await req(n, d), ${JSON.stringify(reveal)}) : req(n, d))(orca.plugin.request)`)
+  await p.snap(s)
+  p.frame(40)
+  const click = async (id: string) => {
+    p.posted.length = 0
+    p.run(`S.railRows.get('${id}').fire('click', {})`)
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+    return JSON.parse(JSON.stringify(p.posted.filter(([n]) => n.startsWith('orbit.') && n !== 'orbit.snapshot')))
+  }
+  const hint = (id: string) => p.run(`S.railRows.get('${id}').title`) as string
+  return { p, click, hint }
+}
+test('rail, no terminal pane: the click shows the worker\'s workspace, or else opens its bot\'s chat; the row\'s hint says which', async () => {
+  const { p, click, hint } = await noPane()
+  assert.match(hint('s1'), /terminal pane/)
+  assert.match(hint('s2'), /workspace/)
+  assert.match(hint('s3'), /Sales operations's chat/)
+  assert.deepEqual(await click('s1'), [['orbit.focus', { terminalId: 'term-s1' }]])
+  assert.deepEqual(await click('s2'), [['orbit.reveal', { workspaceId: 'ws-s2' }]])
+  assert.match(p.run(`$('rail-note').textContent`), /workspace/)
+  assert.deepEqual(await click('s3'), [['orbit.bot.open', { id: 'sales' }]])
+  assert.match(p.run(`$('rail-note').textContent`), /Sales operations's chat/)
+})
+test('rail, no terminal pane: a workspace Orca does not show falls back to the bot\'s chat', async () => {
+  const { click } = await noPane(undefined, { opened: false })
+  assert.deepEqual(await click('s2'), [['orbit.reveal', { workspaceId: 'ws-s2' }], ['orbit.bot.open', { id: 'sales' }]])
+})
+test('bad control: a rail that only says "no terminal pane" for a worker with no workspace (caught)', async () => {
+  const { click } = await noPane(edit('orbit.js', 'return openWorkerBot(w)', "return void ($('rail-note').textContent = w.label + ' has no terminal pane to focus.')"))
+  assert.notDeepEqual(await click('s3'), [['orbit.bot.open', { id: 'sales' }]])
 })
 
 test('bad control: rows laid out without their index land on one spot (caught)', async () => {
@@ -178,3 +219,19 @@ test('bad controls: the old room (an astronaut height) runs the badge into the p
   assert.ok((await badgeFaults(...BIG, edit('orbit.js', 'bx: ox + ux * ring, by: oy + uy * ring', 'bx: (hx + ex) / 2, by: (hy + ey) / 2'))).offRing > 1)
 })
 const CABLE_ROOM = 'return Math.max(OrbitBots.ASTRO_OUT + (ASTRO_PX * 1.2) / u, need - p.size - b.hit0 * scale)'
+
+// ---------------------------------------------------------------- a quiet sky with no bots
+
+test('bots on with no bots (no orca CLI, or none made yet): no rail and no "Out working" button, at 1920 or in the sidebar; control: one bot brings the rail back', async () => {
+  for (const [w, h] of [BIG, SIDE]) {
+    const p = await loadPanel({ w, h })
+    const s = cluttered()
+    s.bots = []
+    s.settings.bots = true
+    await p.snap(s)
+    p.frame(40)
+    assert.deepEqual([p.run('S.docked'), p.run(`$('rail').hidden`), p.run(`$('rail-btn').hidden`)], [false, true, true], `${w}`) // bad control: the old panel docked an empty rail
+  }
+  const p = await sky(...BIG)
+  assert.equal(p.run(`$('rail').hidden`), false)
+})

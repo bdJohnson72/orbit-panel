@@ -4,29 +4,32 @@ import { test } from 'node:test'
 import { mergeConfig } from '../src/config.ts'
 
 test('an empty input changes nothing, and junk input is ignored', () => {
-  assert.deepEqual(mergeConfig({ bots: true, center: 'Lead' }, {}), { bots: true, center: 'Lead' })
+  assert.deepEqual(mergeConfig({ bots: true, center: 'Captain' }, {}), { bots: true, center: 'Captain' })
   assert.deepEqual(mergeConfig({ bots: true }, null), { bots: true })
   assert.deepEqual(mergeConfig({ bots: true }, 'x'), { bots: true })
 })
 
 test('center: a value is stored trimmed; "none", an empty string or a project with no ref clears the key (none is the default)', () => {
   assert.deepEqual(mergeConfig({}, { center: 'project:abc' }), { center: 'project:abc' })
-  assert.deepEqual(mergeConfig({}, { center: ' Lead ' }), { center: 'Lead' })
-  assert.deepEqual(mergeConfig({}, { center: 'Lead@Hub' }), { center: 'Lead@Hub' })
-  assert.deepEqual(mergeConfig({ center: 'Lead' }, { center: 'none' }), {})
-  assert.deepEqual(mergeConfig({ center: 'Lead' }, { center: ' None ' }), {})
-  assert.deepEqual(mergeConfig({ center: 'Lead' }, { center: '' }), {})
-  assert.deepEqual(mergeConfig({ center: 'Lead' }, { center: 'project:' }), {})
+  assert.deepEqual(mergeConfig({}, { center: ' Captain ' }), { center: 'Captain' })
+  assert.deepEqual(mergeConfig({}, { center: 'Captain@Hub' }), { center: 'Captain@Hub' })
+  assert.deepEqual(mergeConfig({ center: 'Captain' }, { center: 'none' }), {})
+  assert.deepEqual(mergeConfig({ center: 'Captain' }, { center: ' None ' }), {})
+  assert.deepEqual(mergeConfig({ center: 'Captain' }, { center: '' }), {})
+  assert.deepEqual(mergeConfig({ center: 'Captain' }, { center: 'project:' }), {})
 })
 
-test('the label and the dev settings: text is trimmed, an empty value clears the key', () => {
-  assert.deepEqual(mergeConfig({}, { centerLabel: ' Main desk ', previewAgents: 3 }), { centerLabel: 'Main desk', previewAgents: 3 })
-  assert.deepEqual(mergeConfig({ centerLabel: 'Main desk', previewAgents: 3 }, { centerLabel: ' ', previewAgents: 0 }), {})
+test('dev settings: text is trimmed, an empty value clears the key', () => {
+  assert.deepEqual(mergeConfig({}, { centerLabel: ' Mission control ', previewAgents: 3 }), { centerLabel: 'Mission control', previewAgents: 3 })
+  assert.deepEqual(mergeConfig({ centerLabel: 'x', previewAgents: 3 }, { centerLabel: ' ', previewAgents: 0 }), {})
 })
 
-test('the old tray keys are not settings any more: an input naming them stores nothing (control: a key stored before is left as it was)', () => {
-  assert.deepEqual(mergeConfig({}, { tray: true, queuePath: '/x/q.md', answerTitle: 'Lead', answerTerminalId: 't1', testTerminalId: 't2', submit: true }), {})
-  assert.deepEqual(mergeConfig({ tray: true, answerTitle: 'Lead' } as never, { bots: true }), { tray: true, answerTitle: 'Lead', bots: true })
+// The needs-you adapter left Orbit for its own local plugin (2026-12-19). Its keys are not taken, and an old stored set is dropped on the
+// next write. Control: the same write keeps a key Orbit still has.
+test('the needs-you adapter is gone: its keys are not taken, and old stored ones are dropped on the next write', () => {
+  const gone = { tray: true, queuePath: '/x/q.md', answerTitle: 'Lead', answerTerminalId: 't1', testTerminalId: 't2', submit: true }
+  assert.deepEqual(mergeConfig({}, gone), {})
+  assert.deepEqual(mergeConfig({ ...gone, bots: true } as never, { tilt: 10 }), { bots: true, tilt: 10 })
 })
 
 test('sunRoots: a bare prefix gets the label "Experiment"; { prefix, label } keeps its label; junk is dropped; an empty list clears the key', () => {
@@ -41,7 +44,7 @@ test('sunRoots: a bare prefix gets the label "Experiment"; { prefix, label } kee
 })
 
 test('a key the input does not name keeps its value', () => {
-  assert.deepEqual(mergeConfig({ center: 'Lead', bots: true }, { bots: false }), { center: 'Lead' })
+  assert.deepEqual(mergeConfig({ center: 'Captain', bots: true }, { tilt: 10 }), { center: 'Captain', bots: true, tilt: 10 })
 })
 
 test('hiddenProjects: the list is replaced as sent, de-duplicated, and keeps only ids', () => {
@@ -60,13 +63,16 @@ test('projectShown toggles one project without touching the others (two quick cl
   assert.deepEqual(mergeConfig({}, { projectShown: 'a' }), {})
 })
 
-test('bots: only true is stored; off is the default and clears the key (control: bots and scenery do not touch each other)', () => {
-  assert.deepEqual(mergeConfig({}, { bots: true }), { bots: true })
-  assert.deepEqual(mergeConfig({ bots: true }, { bots: false }), {})
-  assert.deepEqual(mergeConfig({ bots: true }, { bots: 'no' }), { bots: true }) // not a boolean: ignored
-  assert.deepEqual(mergeConfig({}, { bots: 'yes' }), {}) // not a boolean: bots stay off
-  assert.deepEqual(mergeConfig({ scenery: false }, { bots: true }), { scenery: false, bots: true })
-  assert.deepEqual(mergeConfig({ scenery: false, bots: true }, { scenery: true }), { bots: true })
+test('bots: on is the default; only false is stored, and true clears the key; a stored true still means on (control: bots and scenery do not touch each other)', () => {
+  assert.deepEqual(mergeConfig({}, { bots: false }), { bots: false }) // bad control: the old off-by-default merge drops this to {}
+  assert.deepEqual(mergeConfig({ bots: false }, { bots: true }), {})
+  assert.deepEqual(mergeConfig({}, { bots: true }), {})
+  assert.deepEqual(mergeConfig({ bots: true }, { tilt: 10 }), { bots: true, tilt: 10 }) // a stored true is kept as is: it already means on
+  assert.deepEqual(mergeConfig({ bots: true }, { bots: false }), { bots: false })
+  assert.deepEqual(mergeConfig({ bots: false }, { bots: 'no' }), { bots: false }) // not a boolean: ignored
+  assert.deepEqual(mergeConfig({}, { bots: 'no' }), {}) // not a boolean: bots stay on (the default)
+  assert.deepEqual(mergeConfig({ scenery: false }, { bots: false }), { scenery: false, bots: false })
+  assert.deepEqual(mergeConfig({ scenery: false, bots: false }, { scenery: true }), { bots: false })
 })
 
 test('view angle (tilt): absent is 0 (top-down); held to 0..65 and rounded to a whole degree; 0 clears the key', () => {
@@ -96,6 +102,12 @@ test('extra scenery: absent is on; only false is stored; true clears it; a non-b
   }
 })
 
+test('dusk: absent is on; only false is stored; true clears it; a non-boolean leaves it as it was (control: scenery untouched)', () => {
+  assert.deepEqual(mergeConfig({}, { dusk: false }), { dusk: false })
+  assert.deepEqual(mergeConfig({ dusk: false, scenery: false }, { dusk: true }), { scenery: false })
+  for (const bad of ['no', 0, null]) assert.deepEqual(mergeConfig({ dusk: false }, { dusk: bad }), { dusk: false }, String(bad))
+})
+
 test('previewBots keeps only working or needs-you by bot name, and an empty value clears it (control: a bad state is dropped)', () => {
   assert.deepEqual(mergeConfig({}, { previewBots: { 'Scout One': 'needs-you', Beacon: 'working', Other: 'asleep' } }).previewBots, { 'Scout One': 'needs-you', Beacon: 'working' })
   assert.equal(mergeConfig({ previewBots: { A: 'working' } }, { previewBots: {} }).previewBots, undefined)
@@ -120,5 +132,5 @@ test('previewBots also takes { state, workers, project } (workers held to 0-4; i
 test('decideSend is gone (2026-12-19: every bot gets the choice): a new value is not taken and an old stored one is dropped on the next write', () => {
   assert.deepEqual(mergeConfig({}, { decideSend: { id: 'bot-a', on: true } }), {})
   assert.deepEqual(mergeConfig({}, { decideSend: ['bot-a'] }), {})
-  assert.deepEqual(mergeConfig({ decideSend: ['bot-a'], bots: true } as never, { scenery: false }), { bots: true, scenery: false })
+  assert.deepEqual(mergeConfig({ decideSend: ['bot-a'], bots: true } as never, { tilt: 10 }), { bots: true, tilt: 10 })
 })

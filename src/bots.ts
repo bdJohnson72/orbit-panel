@@ -1,4 +1,4 @@
-// Orca bots as bodies in the sky (the `bots` setting, off by default). Pure: the CLI's JSON text goes in, bodies come out, so
+// Orca bots as bodies in the sky (the `bots` setting, on by default). Pure: the CLI's JSON text goes in, bodies come out, so
 // test/bots.test.ts runs it with no Orca and no CLI. src/sources.ts runs the CLI; this file never does.
 //
 // What `orca bot list --json` and `orca bot chats --bot <name> --json` report (read from their --help and a real call):
@@ -30,6 +30,7 @@ const PURPOSE_MAX = 200
 export type BotState = 'needs-you' | 'working' | 'idle' | 'paused'
 export type RawBot = { id: string; name: string; agent: string; paused: boolean; purpose: string; chats: number }
 import type { Sub } from './subagents.ts'
+import type { TodoList } from './todos.ts'
 
 // chat = the one a click opens; asked = parseAsked of that chat; workers = the Orca workers it started (subagents.ts workersFromItems)
 export type ChatFacts = { lastActivityAt: number | null; chat: string | null; asked?: boolean; workers?: Sub[] }
@@ -47,6 +48,7 @@ export type BotBody = {
   chat: string | null
   workers: Sub[] // Orca workers it started that are running or just ended (from the CLI poll)
   subs: Sub[] // what the sky draws round it: those workers and the Claude Code subagents of its chat sessions (set on each build)
+  offSky?: OffSky[] // its workers in worktrees the sky does not draw (offSkyOf): rail rows only
   astronauts?: Astronaut[] // its workers joined to the project they work in (astronautsOf, set on each build); the sky draws each once, there
   projects: BotProject[] // the projects it is bound to (bot.json skillProjects), in order; name and planet are filled on each build (boundProjects)
 }
@@ -57,29 +59,63 @@ export type BotBody = {
 // path -> where the sky draws that workspace (a planet, the sun, or nowhere) and the agents Orca lists in it (their state, and the
 // terminal a click focuses). A worker with no workspace, or one in a workspace the sky does not draw, is no astronaut: it stays a moon.
 export type AstroState = 'working' | 'needs-you' | 'done'
-export type Astronaut = { id: string; label: string; state: AstroState; since: number; workspaceId: string; planet: string; project: string; terminalId: string | null }
-/** One workspace as the build placed it: planet is the panel body id ('p:<id>', or 'sun'), null when it is not drawn. */
-export type WsHome = { id: string; path: string; planet: string | null; project: string; agents: { state: string; terminalId: string | null }[] }
+// progressAt (the slack cable, 2026-12-19): the newest sign the worker moved, for "stuck" (no progress for the gear's "Stuck after" while
+// working). The plugin API gives no output time per terminal, `orca bot work list` and `worker-list` carry no note or activity time, and
+// a worktree's own lastActivityAt did not move while its worker ran (checked 2026-12-19). What moves is the worker's Claude Code session
+// transcript: every message and tool call is written to it, so its mtime (a stat; the file is never read) is the progress signal, with
+// the agent's status change time (agents.list stateStartedAt) and the dispatch start as floors. A dispatched worker runs as a chat whose
+// Orca session id names no transcript (seen 2026-12-19), so the worker also stats its worktree's Claude project folder (the home's
+// activeAt, sources.ts folderActiveAt). An agent with no transcript found (Codex) falls back to the floors only.
+export type Astronaut = { id: string; label: string; state: AstroState; since: number; progressAt: number; workspaceId: string; planet: string; project: string; terminalId: string | null; todo?: TodoList | null }
+/** One workspace as the build placed it: planet is the panel body id ('p:<id>', or 'sun'), null when it is not drawn. An agent's since is
+ * its stateStartedAt and activeAt its session transcript's mtime (null when not found); the home's activeAt is the newest transcript in
+ * its folder's Claude Code project folder (sources.ts folderActiveAt), which a chat worker's session id cannot find. */
+export type WsHome = { id: string; path: string; planet: string | null; project: string; activeAt?: number | null; agents: { state: string; terminalId: string | null; since?: number; activeAt?: number | null; todo?: TodoList | null }[] }
 
-const pathOf = (ws: string): string => {
+export const pathOf = (ws: string): string => {
   const i = ws.indexOf('::')
   return i >= 0 ? ws.slice(i + 2) : ws
+}
+/** The home a worker's workspace is: worker-list's "<repo id>::<path>" is the workspace.list id, or else its path. */
+export const homeOf = <H extends { id: string; path: string }>(ws: string, homes: H[]): H | undefined => {
+  const path = pathOf(ws)
+  return homes.find((w) => w.id === ws) ?? homes.find((w) => !!path && w.path === path)
+}
+function walkerOf(x: Sub, h: WsHome): Omit<Astronaut, 'planet'> {
+  const need = h.agents.find((a) => a.state === 'blocked' || a.state === 'waiting')
+  const state: AstroState = x.state === 'finished' ? 'done' : need ? 'needs-you' : 'working'
+  const terminalId = (need ?? h.agents.find((a) => a.terminalId))?.terminalId ?? null
+  const progressAt = Math.max(x.since, h.activeAt ?? 0, ...h.agents.flatMap((a) => [a.since ?? 0, a.activeAt ?? 0]))
+  // its to-do list (src/todos.ts): the list of the agent in its worktree that keeps one, the one needing the person first
+  const todo = (need?.todo ? need : h.agents.find((a) => a.todo))?.todo ?? null
+  return { id: x.id, label: x.label, state, since: x.since, progressAt, workspaceId: h.id, project: h.project, terminalId, todo }
 }
 /** A bot's workers as astronauts, in the order of its subs (working first). needs-you when an agent in the worktree is blocked or waiting. */
 export function astronautsOf(subs: Sub[], homes: WsHome[]): Astronaut[] {
   const out: Astronaut[] = []
   for (const x of subs) {
     if (x.kind !== 'worker' || !x.workspace) continue
-    const path = pathOf(x.workspace)
-    const h = homes.find((w) => w.id === x.workspace) ?? homes.find((w) => !!path && w.path === path)
+    const h = homeOf(x.workspace, homes)
     if (!h || !h.planet) continue
-    const need = h.agents.find((a) => a.state === 'blocked' || a.state === 'waiting')
-    const state: AstroState = x.state === 'finished' ? 'done' : need ? 'needs-you' : 'working'
-    const terminalId = (need ?? h.agents.find((a) => a.terminalId))?.terminalId ?? null
-    out.push({ id: x.id, label: x.label, state, since: x.since, workspaceId: h.id, planet: h.planet, project: h.project, terminalId })
+    out.push({ ...walkerOf(x, h), planet: h.planet })
   }
   return out
 }
+// A worker in a worktree the sky does not draw (its project hidden in Orca's sidebar or unchecked in Orbit; the Beads trial of
+// 2026-12-21) is no astronaut and no planet appears for it, but the rail still names it, with its to-do beads: bots[].offSky, the
+// astronaut's shape with planet null and project the hidden project's name.
+export type OffSky = Omit<Astronaut, 'planet'> & { planet: null }
+export function offSkyOf(subs: Sub[], homes: WsHome[]): OffSky[] {
+  const out: OffSky[] = []
+  for (const x of subs) {
+    if (x.kind !== 'worker' || !x.workspace) continue
+    const h = homeOf(x.workspace, homes)
+    if (!h || h.planet) continue
+    out.push({ ...walkerOf(x, h), planet: null })
+  }
+  return out
+}
+
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -175,7 +211,7 @@ export function parseDone(stdout: string): Parsed<true> {
   return e.ok ? { ok: false, error: 'the CLI did not say it worked' } : e
 }
 
-// ---------------------------------------------------------------- where a bot belongs (Orbit 1.2, "Docked at home")
+// ---------------------------------------------------------------- where a bot belongs (Orbit 1.2, concept 2 "Docked at home", 2026-12-18)
 // Orca's bot settings write a bot's bound projects to its own bot.json as skillProjects, a list of project ids. No plugin host call reads
 // bots and `orca bot list --json` does not carry it (both checked 2026-12-18 on Orca 1.4.313), so src/sources.ts readBindings reads the
 // bot.json files. Only the id and skillProjects leave parseBotJson: the rest of the file (members, avatar) is never kept.

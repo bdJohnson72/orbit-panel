@@ -18,9 +18,9 @@ test('the fixture session: 2 running and 1 just finished are drawn, with their d
   assert.deepEqual(
     subs.map((s) => [s.id, s.label, s.state, s.kind]),
     [
-      ['a01', 'Tax tables council: ux-expert', 'working', 'subagent'],
-      ['a02', 'Tax tables council: api-expert', 'working', 'subagent'],
-      ['a03', 'Tax tables adversarial challenge', 'finished', 'subagent']
+      ['a01', 'ABC-12 council: ux-expert', 'working', 'subagent'],
+      ['a02', 'ABC-12 council: apex-expert', 'working', 'subagent'],
+      ['a03', 'ABC-12 adversarial challenge', 'finished', 'subagent']
     ]
   )
 })
@@ -70,9 +70,9 @@ test('bot workers: CLI output that is not the expected JSON is none', () => {
   for (const bad of ['', 'nope', '{"ok":false}', '{"ok":true,"result":{"items":{}}}']) assert.deepEqual(workersFromItems(bad, NOW, null), [])
 })
 
-// A case seen live: a dispatch link that settled days after it started, far longer than its worker can have run.
-// Unsettled alone must not mean working.
-const deadForDays = items([dispatch('ctx_dead', 'apply the writes', NOW - 3 * 24 * 3600_000, null, 'dispatched')])
+// A real case, 2026-12-14: one dry run's dispatch link settled 10 days after it started (started 1796052943000, settled 1796927657298),
+// far longer than its worker can have run. Unsettled alone must not mean working.
+const deadForDays = items([dispatch('ctx_dead', 'merge dry run (prod, no writes)', NOW - 3 * 24 * 3600_000, null, 'dispatched')])
 
 test('a dead worker whose link never settled is not working: the worker list does not call it live (bad control: unsettled alone would draw it)', () => {
   assert.deepEqual(workersFromItems(deadForDays, NOW, new Set(['ctx_other'])), [])
@@ -112,4 +112,12 @@ test('liveWorkers: each live worker\'s workspace, verbatim (spaces kept); the Ma
   assert.deepEqual(subs.map((x) => [x.id, x.state, x.workspace]), [['ctx_1', 'working', 'r1::/dev/My  Folder/x'], ['ctx_9', 'finished', 'r1::/dev/z']])
   // control: with no homes, the worker that has ended has no workspace (so it can not be placed)
   assert.equal(workersFromItems(items, 6000, m).find((x) => x.id === 'ctx_9')?.workspace, undefined)
+})
+
+test('a worker link that settled as failed carries outcome failed, for the away card (control: completed carries none)', () => {
+  const items = JSON.stringify({ ok: true, result: { items: [{ links: [
+    { kind: 'dispatch', ref: 'ok', title: 'a', startedAt: NOW - 60_000, settledAt: NOW - 1_000, state: 'completed' },
+    { kind: 'dispatch', ref: 'bad', title: 'b', startedAt: NOW - 60_000, settledAt: NOW - 1_000, state: 'failed' }
+  ] }] } })
+  assert.deepEqual(workersFromItems(items, NOW, null).map((w) => [w.id, w.outcome ?? null]), [['bad', 'failed'], ['ok', null]])
 })

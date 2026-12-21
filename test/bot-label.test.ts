@@ -28,15 +28,14 @@ async function texts(snap: unknown) {
   return out
 }
 
-test('a working bot and a needs-you bot each carry a label with the elapsed time, at 0 and 55 degrees (control: idle bots carry none)', async () => {
+test('a working bot carries a label with the elapsed time; a needs-you bot carries none (no pill since concept 2), at 0 and 55 degrees (control: idle bots carry none)', async () => {
   const [a, b] = sky().bots.map((x: any) => x.name)
   for (const tilt of [0, 55]) {
     const got = await texts(withBots(['working', 'needs-you'], { tilt }))
     const w = got.find((t) => t.text.startsWith(a + ' · working'))
-    const n = got.find((t) => t.text.startsWith(b + ' · needs you'))
     assert.ok(w && /4m$/.test(w.text), `tilt ${tilt}: ${JSON.stringify(got.map((t) => t.text))}`)
-    assert.ok(n && /4m$/.test(n.text), `tilt ${tilt}`)
-    assert.ok(w.px >= 13 && n.px >= 13)
+    assert.ok(w.px >= 13)
+    assert.equal(got.filter((t) => t.text.startsWith(b) || / · needs you/.test(t.text)).length, 0, `tilt ${tilt}: ${JSON.stringify(got.map((t) => t.text))}`)
     const idle = await texts(withBots(['idle', 'paused'], { tilt }))
     assert.equal(idle.filter((t) => / · (working|needs you)/.test(t.text)).length, 0, `tilt ${tilt}`)
   }

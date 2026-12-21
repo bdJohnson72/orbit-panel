@@ -101,13 +101,13 @@ test('bad control: a label centred on its bot with no clamp runs off the edge', 
 })
 const LABEL_CLAMP = 'const xAt = (dx) => clamp(cx + dx, pw / 2 + LABEL_EDGE, SW - pw / 2 - LABEL_EDGE)'
 
-test('idle and paused bots on the rim are drawn at half size; parked bots keep their size; only a rim bot running a subagent is labelled (two widths, 40 clocks each)', async () => {
+test('idle and paused bots on the rim are drawn at RIM_SCALE (three quarters of the old half size, concept 2); parked bots keep their size; only a rim bot running a subagent is labelled (two widths, 40 clocks each)', async () => {
   const frames = await sweep()
   let rim = 0
   for (const f of frames) {
     for (const b of f.bots.filter((b) => b.where === 'rim')) {
       assert.ok(b.state === 'idle' || b.state === 'paused', b.id)
-      assert.equal(b.scale, 0.5, b.id)
+      assert.equal(b.scale, 0.375, b.id)
       rim++
     }
     for (const d of f.drawn) assert.ok(Math.abs(d.u - d.want) < 1e-9, `${d.id} drawn at u ${d.u}, want ${d.want}`)
@@ -120,7 +120,7 @@ test('idle and paused bots on the rim are drawn at half size; parked bots keep t
 
 test('bad control: rim bots drawn at full size fail the rim rule', async () => {
   const full = await sweep(orbitWith(RIM_SET, RIM_FULL))
-  assert.ok(full.some((f) => f.bots.some((b) => b.where === 'rim' && b.scale !== 0.5)))
+  assert.ok(full.some((f) => f.bots.some((b) => b.where === 'rim' && b.scale !== 0.375)))
   assert.ok(full.some((f) => f.drawn.some((d) => Math.abs(d.u - d.want) > 1e-9)))
 })
 const RIM_SET = 'OrbitBots.RIM_SCALE, dt)'

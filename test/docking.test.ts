@@ -1,4 +1,4 @@
-// Orbit 1.2, "Bots belong somewhere": "Docked at home". A bound bot leaves the rim and docks on
+// Orbit 1.2, "Bots belong somewhere": concept 2, "Docked at home" (Designer, picked 2026-12-18). A bound bot leaves the rim and docks on
 // a short gold arc beside its first bound project; the rim holds only unbound bots. A second bound project gets a dotted gold lane. A bot
 // working at home needs no cable; a cable means work away from home. A bot bound only to a project the sky does not draw stays on the rim.
 // The rules run in the real panel under node (helpers/panel-vm.ts); each has a bad control that fails with the rule removed.
@@ -54,13 +54,13 @@ const gapTo = (p: Panel, botId: string, planetId: string) => {
   return Math.hypot(b.x - q.x, b.y - q.y) - q.size - b.size
 }
 
-test('placeOf: a bot with a home docks there, idle, working, needs you, with workers out or paused; an unbound needs-you bot goes to the clearing; no home is as before', () => {
+test('placeOf: a bot with a home docks there, idle, working, needs you, with workers out or paused; an unbound needs-you bot keeps its rim seat; no home is as before', () => {
   assert.equal(B.placeOf({ state: 'idle' }, 'p:a'), 'docked')
   assert.equal(B.placeOf({ state: 'working' }, 'p:a'), 'docked')
   assert.equal(B.placeOf({ state: 'working', astronauts: [astro('1', 'p:b')] }, 'p:a'), 'docked')
   assert.equal(B.placeOf({ state: 'paused' }, 'p:a'), 'docked')
   assert.equal(B.placeOf({ state: 'needs-you' }, 'p:a'), 'docked')
-  assert.equal(B.placeOf({ state: 'needs-you' }, null), 'clearing')
+  assert.equal(B.placeOf({ state: 'needs-you' }, null), 'rim')
   assert.equal(B.placeOf({ state: 'idle' }, null), 'rim')
   assert.equal(B.placeOf({ state: 'idle' }), 'rim')
 })
@@ -95,8 +95,8 @@ test('bad control: with the dock rule removed from placeOf, a bound bot is seate
   assert.ok(Math.abs(b.r - b.orbitR) < 1e-9)
 })
 
-// Picked 2026-12-18: a bound bot that needs you stays at its dock; it does not move to the clearing. The needs-you marker (its amber
-// pill, "needs you") shows on the docked bot, and the clearing stays empty. An unbound bot that needs you still goes to the clearing.
+// Picked 2026-12-18: a bound bot that needs you stays at its dock. Since concept 2 (2026-12-20) no bot moves when it needs you and no
+// pill says so: the docked bot keeps its plain gold name and gets the amber ring (bots.js drawBot), and an unbound one keeps its rim seat.
 const NEEDY = () => {
   const s = FLEET()
   s.bots[1].state = 'needs-you' // Quill, bound to Gamma
@@ -107,30 +107,29 @@ const needyCheck = (p: Panel) => {
   assert.equal(b.where, 'dock')
   assert.ok(Math.abs(b.r - b.orbitR) > 5, 'Quill sits on the rim')
   const L = JSON.parse(p.run(`JSON.stringify(S.botLabs.get('bot:qui'))`))
-  assert.equal(L.need, true)
-  assert.match(L.txt, /^Quill · needs you/)
-  assert.deepEqual(L.col, B.BEAM['needs-you']) // the needs-you amber, not the dock's gold
-  assert.equal(p.run(`S.bodies.filter(b => b.kind === 'bot' && b.where === 'clearing').length`), 0)
+  assert.equal(L.plain, true)
+  assert.equal(L.txt, 'Quill') // no needs-you pill: its name, as at rest
+  assert.deepEqual(L.col, [...p.run('COL.gold')])
 }
 
-test('a bound bot that needs you stays at its dock with the needs-you marker on it; the clearing stays empty (control: an unbound one goes to the clearing)', async () => {
+test('a bound bot that needs you stays at its dock with its plain name, no pill (and an unbound one keeps its rim seat)', async () => {
   const p = await fleet(undefined, NEEDY())
   needyCheck(p)
   const s = NEEDY()
   s.bots[5].state = 'needs-you' // Idle one, unbound
   const q = await fleet(undefined, s)
-  assert.equal(at(q, 'bot:i1').where, 'clearing')
+  assert.equal(at(q, 'bot:i1').where, 'rim')
   assert.equal(at(q, 'bot:qui').where, 'dock')
 })
 
-test('bad control: with needs-you checked before the home in placeOf, the bound bot is placed in the clearing and the stay-at-dock check goes red', async () => {
+test('bad control: with needs-you checked before the home in placeOf, the bound bot leaves its dock and the stay-at-dock check goes red', async () => {
   const from = "    if (home && bot && bot.state === 'paused') return 'docked'\n"
   const p = await fleet((n, s) => {
     if (n !== 'bots.js') return s
     assert.ok(s.includes(from), 'mutation target missing')
-    return s.replace(from, "    if (bot && bot.state === 'needs-you') return 'clearing'\n" + from)
+    return s.replace(from, "    if (bot && bot.state === 'needs-you') return 'around'\n" + from)
   }, NEEDY())
-  assert.equal(at(p, 'bot:qui').where, 'clearing')
+  assert.equal(at(p, 'bot:qui').where, 'around')
   assert.throws(() => needyCheck(p), assert.AssertionError)
 })
 

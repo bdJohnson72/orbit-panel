@@ -6,7 +6,6 @@
   "project": "Hub"
  },
  "sunAgent": null,
- "answerTo": null,
  "inner": [
   {
    "id": "hub-main",
@@ -304,18 +303,8 @@
  "settings": {
   "center": "project:hub",
   "centerLabel": "",
-  "tray": false,
-  "answerTitle": "",
-  "queuePath": "",
   "centerHidden": false,
   "bots": true,
   "botsNote": ""
- },
- "decisions": {
-  "items": [],
-  "reach": {
-   "target": "none"
-  },
-  "errors": []
  }
 }

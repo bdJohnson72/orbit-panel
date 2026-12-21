@@ -40,16 +40,15 @@ async function record(settings: Record<string, unknown>) {
 const sha = (stream: string[]) => createHash('sha256').update(stream.join('\n')).digest('hex')
 
 test('0 degrees: every body, every planet name and the sun sit exactly where they did before the view angle (scenery on and off)', async () => {
-  for (const settings of [{}, { tilt: 0 }, { tilt: 0, scenery: false }, { scenery: true }]) {
+  for (const settings of [{}, { tilt: 0 }, { tilt: 0, scenery: false }, { scenery: true }, { labelSize: 'default' }]) {
     const got = await record(settings)
     assert.deepEqual(Object.keys(got), Object.keys(REF))
     for (const k of Object.keys(REF)) assert.deepEqual(got[k].bodies, REF[k].bodies, `${k} ${JSON.stringify(settings)}`)
   }
 })
 
-test('0 degrees with the extra scenery off: the whole drawing (every canvas call and its numbers) is the one recorded before', async () => {
-  const got = await record({ tilt: 0, scenery: false })
-  for (const k of Object.keys(REF)) {
+test('0 degrees with the extra scenery off: the whole drawing (every canvas call and its numbers) is the one recorded before (Label size default too)', async () => {
+  for (const got of [await record({ tilt: 0, scenery: false }), await record({ tilt: 0, scenery: false, labelSize: 'default' })]) for (const k of Object.keys(REF)) {
     assert.equal(got[k].stream.length, REF[k].calls, k)
     assert.equal(sha(got[k].stream), REF[k].streamSha256, k)
   }

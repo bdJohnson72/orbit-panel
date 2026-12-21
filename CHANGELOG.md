@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.0 "Still sky" (2026-12-21)
+
+New:
+
+- **Everyone on the rim.** Every bot not bound to a project keeps one seat on the outer ring, evenly spaced, and all the seats turn together. Waiting on you never moves a bot: it keeps its seat (or its dock, or its park by its workers' planet) and wears the steady amber ring. Working in its own chat never moves it either: it gets the working ring and label in its seat instead of drifting to a small ring near the middle. There are no needs-you pills in the sky; the edge tab and the drawer carry the words. Hover a bot that waits for one card with its question; a click opens its item in the drawer and you stay in Orbit.
+- **To-do beads.** Each worker row in the Out working rail shows its to-do list as beads (done, now, to go, added later), the current step's words and "3 done · 4 to go". Hover a row or an agent for the card: done steps folded, the current step with its time, a step blocked on another. A finished list is a small win, a soft green row and one still star that fold after 10 minutes. Lists come from optional adapters, asked in order: a Beads store (`bd`, run read-only) and then Claude Code's task files. Only step titles and states are kept. A Beads step counts as claimed when its assignee is the worktree's folder name too, the name that stays put after Orca renames a worktree. A worker in a project the sky does not draw (hidden in Orca's sidebar, or unchecked in Orbit) still gets its rail row and beads, in a card that says "not in the sky".
+- **Undo over ask.** A pick in the decide-now drawer shows "Handing «option» to <bot>… undo" for 6 seconds before it is sent. Closing the panel sends what is still waiting.
+- **A decide round from the keys.** With the drawer open, 1-9 pick on the focused wait, → or Enter moves to the next, ← goes back and Esc closes. The round ends with a small win ("3 decided in 1m 40s") that folds.
+- **Nothing needs you.** After 10 minutes with nothing waiting (no bot, no agent, nothing in the drawer), the scoreboard says "Nothing needs you · 12m". After about 90 minutes of steady deciding a faint warmth (dusk) rises from the bottom of the sky. A 30 minute break folds it, and a gear switch turns it off.
+- **Since you left.** Back after 15 minutes or more, a card on top of the rail lists what changed meanwhile: finished and failed work, new waits, bots gone idle, stuck workers.
+- **Stuck workers.** A worker with no progress for "Stuck after" (20 minutes by default) slackens its bot's cable, and its rail row moves to the top of its card with "no progress 42m". The scoreboard adds a stuck count only when there is one. Progress is read from transcript modification times (a stat, never a read) and Orca's own status changes.
+- **Still sky.** A gear switch: nothing moves, and state shows by colour and place. It is also on when the system asks for reduced motion.
+- **Label size.** Small, default or large, for planet, sun and bot names, the hover card and the rail rows.
+
+Changed:
+
+- **Orca bots are on by default.** Only unticking "Show Orca bots" (a stored `false`) turns them off.
+- A rail row for a worker with no terminal pane still takes you to it: its workspace, else its bot's chat. The row's hint says which.
+
+Access is unchanged from 1.3.1, and Orbit still asks for no `terminal:send`. New reads, all optional and read-only: `bd` for a Beads store in an agent's workspace, Claude Code's task files, and a stat of transcript files for stuck workers.
+
+For development: `dev/headless-shot.ts` takes the store cover and screenshots (`store-*`, 16:10 at 1600 x 1000, invented names only), and `test/cover.test.ts` checks every store image's shape, since `orca plugin validate` does not check the ratio. 488 tests pass.
+
 ## 1.3.1 (2026-12-19)
 
 - **Answering keeps you where you are.** A click on an option in the decide-now drawer now hands your choice to the bot for every bot, with nothing to turn on, and never opens a chat, focuses a terminal or switches a workspace. Each card has an "Open chat ↗" link by the bot's name, the drawer's only control that navigates. The choice is still read again first and sent once.

@@ -11,23 +11,23 @@ const W = (id: string, name: string, path: string, p?: ProjectRow): WorkspaceRow
 
 const hub = P('hub', 'Hub', `${HOME}/work/hub`)
 const shop = P('shop', 'Shop', `${HOME}/work/shop`)
-const run = P('r1', 'run-4f2a', `${HOME}/experiments-2026-12-10/run-4f2a`)
-const nested = P('repo', 'repo', `${HOME}/experiments-2026-12-10/nested-run/repo`)
-const plain = P('pl', 'plain-run', `${HOME}/experiments-2026-12-10/plain-run`)
+const run = P('r1', 'run-d902', `${HOME}/experiments-2026-12-10/run-d902`)
+const nested = P('repo', 'repo', `${HOME}/experiments-2026-12-10/back-gf-e289/repo`)
+const plain = P('pl', 'tl4-ours', `${HOME}/experiments-2026-12-10/tl4-ours`)
 
 test('with nothing in the middle every project is a planet, even one in a scratch folder', () => {
   assert.deepEqual(placeWorkspace(W('w1', 'main', hub.path, hub), hub, []), { kind: 'planet', id: 'hub', name: 'Hub' })
-  assert.deepEqual(placeWorkspace(W('w2', 'main', run.path, run), run, []), { kind: 'planet', id: 'r1', name: 'run-4f2a' })
-  assert.deepEqual(planetForProject(run, []), { id: 'r1', name: 'run-4f2a' })
+  assert.deepEqual(placeWorkspace(W('w2', 'main', run.path, run), run, []), { kind: 'planet', id: 'r1', name: 'run-d902' })
+  assert.deepEqual(planetForProject(run, []), { id: 'r1', name: 'run-d902' })
 })
 
-test('a scratch run is a moon of the sun, named from the run, not a planet called run-4f2a', () => {
-  assert.deepEqual(placeWorkspace(W('w1', 'trial/x', run.path, run), run, roots, 'hub'), { kind: 'sun', moonName: 'Lab run 4f2a' })
+test('a scratch run is a moon of the sun, named from the run, not a planet called run-d902', () => {
+  assert.deepEqual(placeWorkspace(W('w1', 'trial/x', run.path, run), run, roots, 'hub'), { kind: 'sun', moonName: 'Lab run d902' })
 })
 
 test('a scratch clone nested one folder deeper, and a non run-* name, also orbit the sun', () => {
   assert.deepEqual(placeWorkspace(W('w2', 'main', nested.path, nested), nested, roots, 'hub'), { kind: 'sun', moonName: 'Lab repo' })
-  assert.deepEqual(placeWorkspace(W('w3', 'plain-run', plain.path, plain), plain, roots, 'hub'), { kind: 'sun', moonName: 'Lab plain-run' })
+  assert.deepEqual(placeWorkspace(W('w3', 'tl4-ours', plain.path, plain), plain, roots, 'hub'), { kind: 'sun', moonName: 'Lab tl4-ours' })
 })
 
 test('the sun project itself orbits the sun with no moon rename (so it can hold the sun agent)', () => {
@@ -37,7 +37,7 @@ test('the sun project itself orbits the sun with no moon rename (so it can hold 
 })
 
 test('a real project is a planet labelled with its sidebar name, whatever its worktree folder is called', () => {
-  const w = W('w6', 'ticket-1234-buyer-form', `${HOME}/worktrees/shop/ticket-1234-buyer-form`, shop)
+  const w = W('w6', 'ticket-6263-buyer-form', `${HOME}/worktrees/shop/ticket-6263-buyer-form`, shop)
   assert.deepEqual(placeWorkspace(w, shop, roots, 'hub'), { kind: 'planet', id: 'shop', name: 'Shop' })
 })
 

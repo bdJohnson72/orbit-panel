@@ -1,17 +1,17 @@
-// The worker's outside sources: the orca CLI (the optional bot ring and each bot's workers) and the folder listing of a session's
-// subagents. Read-only: nothing here writes a file.
+// Read-only sources: Claude Code transcript folders (a stat, or a small meta.json) and the orca CLI. The plugin never writes a transcript.
 import { execFile } from 'node:child_process'
-import { open, readdir, stat } from 'node:fs/promises'
+import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { botBodies, parseAsked, parseBotJson, parseBotList, parseChats, parseDone } from './bots.ts'
 import type { BotBody, ChatFacts, RawBot } from './bots.ts'
 import { FINISHED_SHOW_MS, STALE_MS, liveDispatches, liveWorkers, subsFromFiles, workersFromItems } from './subagents.ts'
 import type { Sub, SubFile } from './subagents.ts'
 import { waitsFromItems } from './decide.ts'
+import { todoFromBeads, todoFromTasks } from './todos.ts'
+import type { BeadsMemory, TaskFile, TodoAdapter, TodoAgent, TodoList, TodoMemory } from './todos.ts'
 import type { Wait } from './decide.ts'
-
 
 export type FileStamp = { mtimeMs: number; size: number } | null
 export const stampOf = async (path: string): Promise<FileStamp> => {
@@ -38,6 +38,161 @@ async function roots(): Promise<string[]> {
     /* no Orca profiles on this machine */
   }
   return out
+}
+// ---------------------------------------------------------------- to-do lists (src/todos.ts): Claude Code's task files
+// <root>/<sessionId>/<n>.json, where a root is ~/.claude/tasks or an Orca profile's home/tasks (on this machine those are symlinks to the
+// first). A listing and a stat of each file every poll; a file is read again only when its mtime or size changed. Never the transcript.
+async function taskRoots(): Promise<string[]> {
+  const out = [join(homedir(), '.claude', 'tasks')]
+  const profiles = join(homedir(), 'Library', 'Application Support', 'orca', 'claude-profiles')
+  try {
+    for (const id of await readdir(profiles)) out.push(join(profiles, id, 'home', 'tasks'))
+  } catch {
+    /* no Orca profiles on this machine */
+  }
+  return out
+}
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+/** The Claude Code task-files adapter. rootsIn: where to look (tests); by default ~/.claude/tasks and Orca's profile homes. */
+export function claudeTasksAdapter(rootsIn?: string[]): TodoAdapter {
+  const files = new Map<string, Map<string, { mtimeMs: number; size: number; text: string | null }>>()
+  const memos = new Map<string, TodoMemory>()
+  return {
+    name: 'claude-tasks',
+    async read(agent: TodoAgent, now: number): Promise<TodoList | null> {
+      const sessionId = agent.sessionId
+      if (!SESSION_ID.test(sessionId) || sessionId.includes('..')) return null
+      for (const root of rootsIn ?? (await taskRoots())) {
+        const dir = join(root, sessionId)
+        let names: string[]
+        try {
+          names = (await readdir(dir)).filter((n) => n.endsWith('.json'))
+        } catch {
+          continue
+        }
+        const had = files.get(sessionId) ?? new Map()
+        const next = new Map<string, { mtimeMs: number; size: number; text: string | null }>()
+        const out: TaskFile[] = []
+        for (const n of names) {
+          const st = await stampOf(join(dir, n))
+          if (!st) continue
+          const old = had.get(n)
+          let text = old && old.mtimeMs === st.mtimeMs && old.size === st.size ? old.text : null
+          if (text === null && st.size <= 64 * 1024) {
+            try {
+              const fh = await open(join(dir, n), 'r')
+              try {
+                text = await fh.readFile('utf8')
+              } finally {
+                await fh.close()
+              }
+            } catch {
+              text = null
+            }
+          }
+          next.set(n, { ...st, text })
+          out.push({ name: n, text, mtimeMs: st.mtimeMs })
+        }
+        files.set(sessionId, next)
+        const r = todoFromTasks(out, memos.get(sessionId) ?? null, now)
+        memos.set(sessionId, r.memo)
+        return r.list
+      }
+      return null
+    }
+  }
+}
+
+// ---------------------------------------------------------------- to-do lists (src/todos.ts): Beads, asked before the task files
+// Only when `bd` is on the PATH (or in Homebrew's or Go's usual folder) and the agent's workspace has a beads store: BEADS_DIR when set,
+// else <workspace>/.beads, else, for a git worktree, .beads in the main checkout (bd finds that one too, through the git common dir).
+// With no store nothing runs. Then `bd -C <workspace> list --json --flat --all --limit 0 --readonly`, at most once per store every
+// BEADS_MS whatever the number of agents, an argument list with no shell; titles and states are kept (todos.ts), descriptions dropped.
+const BEADS_MS = 10_000
+const BD_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin'), join(homedir(), 'go', 'bin')]
+async function findBd(): Promise<string | null> {
+  for (const d of [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...BD_DIRS]) {
+    const p = join(d, 'bd')
+    const st = await stat(p).catch(() => null)
+    if (st && st.isFile()) return p
+  }
+  return null
+}
+const isDir = async (p: string): Promise<boolean> => !!(await stat(p).catch(() => null))?.isDirectory()
+/** The beads store an agent's workspace uses, or null when it has none (then bd is never run for it). */
+export async function beadsStoreOf(path: string, env: Record<string, string | undefined> = process.env): Promise<string | null> {
+  if (env.BEADS_DIR && (await isDir(env.BEADS_DIR))) return env.BEADS_DIR
+  if (!path) return null
+  if (await isDir(join(path, '.beads'))) return join(path, '.beads')
+  // a git worktree: .git is a file "gitdir: <main>/.git/worktrees/<name>", whose commondir file names <main>/.git
+  const head = await readFile(join(path, '.git'), 'utf8').catch(() => '')
+  const m = /^gitdir:\s*(.+)$/m.exec(head)
+  if (!m) return null
+  const gitdir = isAbsolute(m[1].trim()) ? m[1].trim() : resolve(path, m[1].trim())
+  const common = (await readFile(join(gitdir, 'commondir'), 'utf8').catch(() => '')).trim()
+  const main = dirname(common ? resolve(gitdir, common) : dirname(dirname(gitdir)))
+  return (await isDir(join(main, '.beads'))) ? join(main, '.beads') : null
+}
+export type BeadsDeps = { exec?: Exec; bin?: string | null; env?: Record<string, string | undefined> }
+export function beadsAdapter(deps: BeadsDeps = {}): TodoAdapter {
+  const exec = deps.exec ?? execCli
+  let bin: Promise<string | null> | null = deps.bin !== undefined ? Promise.resolve(deps.bin) : null
+  const reads = new Map<string, { at: number; issues: Promise<unknown> }>() // by store
+  const memos = new Map<string, BeadsMemory>() // by session
+  return {
+    name: 'beads',
+    async read(agent: TodoAgent, now: number): Promise<TodoList | null> {
+      if (!agent.path) return null
+      const store = await beadsStoreOf(agent.path, deps.env)
+      if (!store) return null
+      bin ??= findBd()
+      const bd = await bin
+      if (!bd) return null
+      let r = reads.get(store)
+      if (!r || now - r.at >= BEADS_MS) {
+        const run = exec(bd, ['-C', agent.path, 'list', '--json', '--flat', '--all', '--limit', '0', '--readonly']).then((x) => {
+          if (x.code !== 0) return null
+          try {
+            return JSON.parse(x.stdout) as unknown
+          } catch {
+            return null
+          }
+        })
+        r = { at: now, issues: run }
+        reads.set(store, r)
+      }
+      const issues = await r.issues
+      if (!Array.isArray(issues)) return null
+      const out = todoFromBeads(issues, [agent.sessionId, ...agent.names], memos.get(agent.sessionId) ?? null, now)
+      memos.set(agent.sessionId, out.memo)
+      return out.list
+    }
+  }
+}
+
+/** Claude Code's folder name for a working directory: every character that is not a letter or digit becomes '-'. */
+export const projectDirOf = (path: string): string => path.replace(/[^A-Za-z0-9]/g, '-')
+/** When anything last wrote a Claude Code transcript for this working directory: the newest mtime of the .jsonl files directly in its
+ * project folder under each root (a listing and a stat of each, never a read); null when there is none. For a bot's worker (the slack
+ * cable): a chat worker's Orca session id names no transcript, but its worktree's project folder holds it. */
+export async function folderActiveAt(path: string, rootsIn?: string[]): Promise<number | null> {
+  if (!path) return null
+  let best: number | null = null
+  for (const root of rootsIn ?? (await roots())) {
+    const dir = join(root, projectDirOf(path))
+    let names: string[] = []
+    try {
+      names = await readdir(dir)
+    } catch {
+      continue
+    }
+    for (const n of names) {
+      if (!n.endsWith('.jsonl')) continue
+      const st = await stampOf(join(dir, n))
+      if (st && (best === null || st.mtimeMs > best)) best = st.mtimeMs
+    }
+  }
+  return best
 }
 export async function findTranscript(sessionId: string): Promise<string | null> {
   const hit = found.get(sessionId)
@@ -128,7 +283,8 @@ export const execCli: Exec = (file, args, input) =>
     child.stdin?.end(input ?? '')
   })
 
-export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null; waits: Wait[] }
+/** absent: no orca CLI here, or one too old to know `bot list` (it prints "Unknown command: bot list"). Not a failure: there are no bots. */
+export type BotRead = { bodies: BotBody[]; unreachable: number; error: string | null; bin: string | null; waits: Wait[]; absent?: boolean }
 
 /** The live Orca workers' dispatch ids, asked once per poll; null when the list cannot be read. */
 export async function readLiveDispatches(bin: string, exec: Exec = execCli): Promise<Set<string> | null> {
@@ -162,7 +318,8 @@ export async function readBots(opts: { now?: number; bins?: string[]; exec?: Exe
     list = r
     break
   }
-  if (!bin || !list) return { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [] }
+  if (!bin || !list) return { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [], absent: true }
+  if (list.code !== 0 && /unknown command/i.test(list.stdout)) return { bodies: [], unreachable: 0, error: 'this orca CLI has no `bot list`', bin, waits: [], absent: true }
   const parsed = parseBotList(list.stdout)
   if (!parsed.ok) return { bodies: [], unreachable: 0, error: list.code === 0 ? parsed.error : `orca bot list failed (${list.code}): ${parsed.error}`, bin, waits: [] }
   const waits: Wait[] = [] // the items that wait on the person (decide.ts), from the same item list the workers come from

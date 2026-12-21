@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const PANEL = fileURLToPath(new URL('../../panel/', import.meta.url))
-const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'score.js', 'decide.js', 'orbit.js']
+const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'score.js', 'decide.js', 'away.js', 'orbit.js']
 
 export type Call = [string, ...unknown[]]
 export type Panel = {
@@ -25,6 +25,10 @@ export type Panel = {
   all: () => any[]
   /** Runs the setTimeout callbacks the panel queued (none run on their own), the way a hidden page still runs timers. */
   timers: () => number
+  /** Moves the held clock on by ms and runs, in order, only the setTimeout callbacks that fall due by then (clearTimeout works). */
+  advance: (ms: number) => Promise<void>
+  /** Fires a window event (pagehide, visibilitychange) at the panel's own listeners. */
+  emit: (name: string, extra?: Record<string, unknown>) => void
 }
 
 const round = (v: unknown): unknown => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v)
@@ -107,9 +111,12 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
   return el
 }
 
-/** Loads the panel at w x h CSS px with motion full (or reduced), held at clock `now` (ms). `scripts` overrides file text (a mutation). */
+/** Loads the panel at w x h CSS px with motion full (or reduced), held at clock `now` (ms). `scripts` overrides file text (a mutation).
+ * system: the OS asks for reduced motion (prefers-reduced-motion; default: reduced); motion: the stored override orbit.motion.get answers
+ * (default: reduced or full). */
 // hidden: the page never runs a ResizeObserver callback (as a hidden window does), so the harness does not call resize() for it.
-export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolean; now?: number; hidden?: boolean; mutate?: (name: string, src: string) => string } = {}): Promise<Panel> {
+// answer: what the worker answers a request the harness does not (orbit.seen, for the away card); undefined falls through to { ok: true }.
+export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolean; system?: boolean; motion?: 'auto' | 'reduced' | 'full'; now?: number; hidden?: boolean; mutate?: (name: string, src: string) => string; answer?: (name: string, data: unknown) => unknown } = {}): Promise<Panel> {
   const W = opts.w ?? 360
   const H = opts.h ?? 640
   const log: Call[] = []
@@ -120,7 +127,9 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     return els.get(id)
   }
   let clockMs = opts.now ?? 1_000_000
-  const pending: Array<() => void> = []
+  type Timer = { id: number; f: () => void; at: number }
+  const pending: Timer[] = []
+  let timerId = 0
   const handlers: Record<string, (m: unknown) => void> = {}
   const winListeners: Record<string, Array<(e: unknown) => void>> = {}
   const made: any[] = []
@@ -163,9 +172,15 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
     setInterval: () => 0,
-    setTimeout: (f: () => void) => (pending.push(f), pending.length),
-    clearTimeout() {},
-    matchMedia: () => ({ matches: !!opts.reduced, addEventListener() {} }),
+    setTimeout: (f: () => void, ms = 0) => {
+      pending.push({ id: ++timerId, f, at: clockMs + (Number(ms) || 0) })
+      return timerId
+    },
+    clearTimeout(id: number) {
+      const i = pending.findIndex((t) => t.id === id)
+      if (i >= 0) pending.splice(i, 1)
+    },
+    matchMedia: () => ({ matches: opts.system ?? !!opts.reduced, addEventListener() {} }),
     ResizeObserver: class {
       observe() {}
     },
@@ -180,7 +195,9 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
         request: async (n: string, d: unknown) => {
           posted.push([n, d])
           if (n === 'orbit.snapshot') return snapshot
-          if (n === 'orbit.motion.get') return { motion: opts.reduced ? 'reduced' : 'full' }
+          if (n === 'orbit.motion.get') return { motion: opts.motion ?? (opts.reduced ? 'reduced' : 'full') }
+          const a = opts.answer?.(n, d)
+          if (a !== undefined) return a
           return { ok: true }
         }
       }
@@ -222,8 +239,24 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
     all: () => [...els.values(), ...made],
     timers() {
       const list = pending.splice(0)
-      for (const f of list) f()
+      for (const t of list) t.f()
       return list.length
+    },
+    async advance(ms: number) {
+      const until = clockMs + ms
+      for (;;) {
+        const due = pending.filter((t) => t.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0]
+        if (!due) break
+        pending.splice(pending.indexOf(due), 1)
+        clockMs = Math.max(clockMs, due.at)
+        due.f()
+        await settle()
+      }
+      clockMs = until
+      await settle()
+    },
+    emit(name: string, extra: Record<string, unknown> = {}) {
+      for (const f of winListeners[name] ?? []) f({ type: name, target: null, preventDefault() {}, ...extra })
     },
     frame(t: number) {
       // one full frame at virtual clock t (seconds), with the camera already at rest

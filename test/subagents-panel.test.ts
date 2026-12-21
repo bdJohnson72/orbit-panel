@@ -9,9 +9,9 @@ import { loadPanel } from './helpers/panel-vm.ts'
 const T = 1_000_000
 const sky = () => JSON.parse(readFileSync(new URL('./fixtures/sky-snapshot.json', import.meta.url), 'utf8'))
 const subs = [
-  { id: 's1', label: 'Tax tables council: ux-expert', state: 'working', since: T - 120_000, kind: 'subagent' },
-  { id: 's2', label: 'Tax tables council: api-expert', state: 'working', since: T - 60_000, kind: 'subagent' },
-  { id: 's3', label: 'Tax tables adversarial challenge', state: 'finished', since: T - 10_000, kind: 'subagent' }
+  { id: 's1', label: 'ABC-12 council: ux-expert', state: 'working', since: T - 120_000, kind: 'subagent' },
+  { id: 's2', label: 'ABC-12 council: apex-expert', state: 'working', since: T - 60_000, kind: 'subagent' },
+  { id: 's3', label: 'ABC-12 adversarial challenge', state: 'finished', since: T - 10_000, kind: 'subagent' }
 ]
 const workers = [
   { id: 'ctx_1', label: 'dry run of the weekly report', state: 'working', since: T - 300_000, kind: 'worker' },

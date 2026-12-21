@@ -1,4 +1,4 @@
-// The decide-now drawer in the real panel (helpers/panel-vm.ts): closed, a slim amber edge
+// The decide-now drawer in the real panel (helpers/panel-vm.ts), concept 5 with the change picked 2026-12-18: closed, a slim amber edge
 // tab on the left of the sky (count and "to decide"); D toggles it. Open, the oldest wait is a full card and the rest are one-line rows. A
 // row's button only expands it into a full card: a choice is only ever made from a full card. Each rule has a bad control.
 import assert from 'node:assert/strict'
@@ -66,7 +66,7 @@ test('open: the oldest wait is a full card with every option (recommended starre
   assert.deepEqual(rows.map((c) => c.dataset.key), ['b3:u3:e3', 'b2:u2:e2']) // oldest first
   assert.deepEqual(buttons(p, 'choose').map((b) => b.textContent), ['★ Number 1 to n', 'No numbers', 'Copy now', '★ After the review'])
   assert.equal(buttons(p, 'expand').length, 2)
-  assert.match(text(p), /→ a click hands your choice to Atlas; you stay where you are/)
+  assert.match(text(p), /→ a click hands your choice to Atlas after 6 s \(undo till then\); you stay where you are/)
   assert.match(text(p), /Atlas/)
   assert.match(text(p), /Garden guide pages/)
   assert.match(text(p), /2d/)
@@ -80,9 +80,10 @@ test('a row\'s button expands it into a full card and sends nothing; the choice 
   assert.equal(chooses(p).length, 0, 'a row must never send')
   const card = inDrawer(p).filter((e) => e.dataset?.card === 'full').map((c) => c.dataset.key)
   assert.ok(card.includes('b2:u2:e2'))
-  assert.match(text(p), /→ a click hands your choice to Sage; you stay where you are/)
+  assert.match(text(p), /→ a click hands your choice to Sage after 6 s \(undo till then\); you stay where you are/)
   const opt = buttons(p, 'choose').find((b) => b.dataset.key === 'b2:u2:e2' && b.textContent === '★ Behind a flag')
   await click(opt)
+  await p.advance(6100) // undo over ask: the pick goes out when its window ends (test/decide-undo.test.ts)
   assert.deepEqual(JSON.parse(JSON.stringify(chooses(p).map(([, d]) => d))), [{ key: 'b2:u2:e2', qi: 0, label: 'Behind a flag' }])
 })
 
@@ -94,6 +95,7 @@ test('bad control: a row whose button chooses its recommended option sends witho
   const row = buttons(p, 'choose').find((b) => b.dataset.key === 'b2:u2:e2' && b.dataset.row === '1')
   assert.ok(row, 'the mutated row carries a choose button')
   await click(row)
+  await p.advance(6100)
   assert.equal(chooses(p).length, 1)
 })
 
@@ -148,6 +150,7 @@ test('an option click hands the choice over and moves nothing: no chat opens, no
   const p = await open()
   p.key('d')
   await click(buttons(p, 'choose').find((b) => b.textContent === 'No numbers'))
+  await p.advance(6100)
   assert.deepEqual(JSON.parse(JSON.stringify(chooses(p).map(([, d]) => d))), [{ key: 'b1:u1:e1', qi: 0, label: 'No numbers' }])
   assert.equal(opens(p).length, 0)
 })
@@ -157,6 +160,7 @@ test('bad control: an option click that also opens the bot\'s chat is caught', a
   const p = await open(1920, 1000, alsoOpens)
   p.key('d')
   await click(buttons(p, 'choose').find((b) => b.textContent === 'No numbers'))
+  await p.advance(6100)
   assert.equal(chooses(p).length, 1)
   assert.equal(opens(p).length, 1, 'the mutant navigates, which the test above forbids')
 })
@@ -220,6 +224,7 @@ test('inside click: cards, rows, option buttons and the expand control keep the 
   assert.ok(inDrawer(p).some((e) => e.dataset?.card === 'full' && e.dataset.key === 'b2:u2:e2'))
   await p.click(buttons(p, 'choose').find((b) => b.dataset.key === 'b2:u2:e2'))
   assert.equal(box.hidden, false, 'an option button is inside')
+  await p.advance(6100)
   assert.equal(chooses(p).length, 1)
   p.key('Escape')
   assert.equal(box.hidden, true)

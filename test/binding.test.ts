@@ -1,4 +1,4 @@
-// Orbit 1.2, "Bots belong somewhere" ("Docked at home"): which projects a bot is bound to. Orca's bot
+// Orbit 1.2, "Bots belong somewhere" (concept 2, "Docked at home", picked 2026-12-18): which projects a bot is bound to. Orca's bot
 // settings write it to the bot's own bot.json as skillProjects (a list of project ids). No host call reads bots and `orca bot list --json`
 // does not carry it (checked 2026-12-18 on Orca 1.4.313), so the worker reads the bot.json files: id and skillProjects only.
 import assert from 'node:assert/strict'

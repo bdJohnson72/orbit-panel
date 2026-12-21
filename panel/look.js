@@ -17,7 +17,7 @@
 //           rx, ry are in sphere radii, tone is 'second' | 'light' | 'dark'
 // }
 //
-// Colours stay inside the panel's palette: navy, cyan (--accent, the working colour), amber (--hot), lilac (--lilac) and no
+// Colours stay inside the panel's palette: navy, cyan (--accent, the working colour), amber (--hot), lilac (--captain) and no
 // pink or rose, so the band stops where the old planet colours did. Those were pastels from 192 to 278 degrees; the band here is 208 to 280,
 // so a planet is never amber (20 to 50), never the done green (134), and never the working cyan (196): HUE_MIN keeps 12 degrees off it.
 // With only 72 degrees of hue to spread, the variety also comes from lightness and saturation (base lightness 0.66 to 0.84), the pattern and the tilt.

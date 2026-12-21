@@ -1,5 +1,5 @@
 // Orbit panel renderer. Data comes only from the worker's snapshot (plugin API, D2).
-// The sun is optional (the `center` setting): a project, or the agent that runs in one, with the project's own worktrees and agents orbiting it directly (D4). With no center, nothing sits in the middle but the bots that need you (bots.js placeOf).
+// The sun is optional (the `center` setting): a project, or the agent that runs in one, with the project's own worktrees and agents orbiting it directly (D4). With no center, the middle is empty sky: a bot that needs you keeps its rim seat (bots.js placeOf).
 // Other projects are planets. Only agents are dots (D21, 2026-12-11): a worktree is never a body. One worktree: its agents orbit the
 // planet directly. Two or more: each worktree is a faint ring and its agents sit on it. Planning lives in system.js (tested under node).
 //
@@ -20,12 +20,14 @@ const TAU = Math.PI * 2
 const FPS = 30 // the mockup's frame budget
 const SHOT_MS = 3500 // a shooting star flies for this long after an agent finishes
 // Orbit periods in seconds (D13, slowed 1.6x on 2026-12-11): agents 100-135, planets 225-280; nothing is faster than 100.
-// Label sizes in px (2026-12-11): planet names 15, the sun's 17; the rest of the panel's text is 13 or more (orbit.css).
-const FONT_PLANET = 15
+// Label sizes in px (2026-12-11): planet names 15, the sun's 17, a bot's 14; the rest of the panel's text is 13 or more (orbit.css).
+// The "Label size" setting (labelSize) picks a row of LABEL_SIZES; default is those sizes exactly. Small keeps 13 px as the floor.
+const LABEL_SIZES = { small: { planet: 13, sun: 15, bot: 13 }, default: { planet: 15, sun: 17, bot: 14 }, large: { planet: 19, sun: 21, bot: 18 } }
+let FONT_PLANET = 15
 const IDLE_SIZE = 5.5 // an idle project's planet: small
 const IDLE_DIM = 0.55 // and dim
-const FONT_SUN = 17
-const FONT_BOT = 14 // a busy bot's label
+let FONT_SUN = 17
+let FONT_BOT = 14 // a busy bot's label
 const LABEL_EDGE = 6 // px a bot label keeps inside the canvas edge (a host's rounded corner or border can cover the last few)
 const MOON_T0 = 100
 const MOON_TV = 36
@@ -77,9 +79,8 @@ const S = {
   ranAt: -1, // performance.now() of the last frame that ran (kick's wake timer)
   glide: new Map(), // bot id -> its glide between places (bots.js glide); kept across snapshots, so a new layout does not make a bot jump
   glideScale: new Map(), // bot id -> its drawn scale, easing to PARK_SCALE and back
-  clearR: 0,
   aroundR: 27,
-  // The rail (rail.js): the system's box is the canvas less the docked rail on the right; cx is its middle on screen
+  // Concept 3 (rail.js): the system's box is the canvas less the docked rail on the right; cx is its middle on screen
   railOn: false, // the bot ring is on, so there is a rail
   docked: false,
   railW: 0,
@@ -100,7 +101,7 @@ const BOT_STATE = { 'needs-you': 'needs you', working: 'working', idle: 'idle', 
 const SUB_T = 24 // seconds a lap (the fastest thing in the sky, so it reads as busy; a still sky leaves them where they are)
 const SUB_FADE_MS = 90 * 1000 // src/subagents.ts FINISHED_SHOW_MS
 const SUB_MAX_DRAWN = 8 // more than this draws 8 and the card says how many
-// A bot's workers (since 1.1): one cable from the bot to its planet with a count badge; the rail draws each worker as an astronaut
+// A bot's workers (concept 3): one cable from the bot to its planet with a count badge; the rail draws each worker as an astronaut
 // (bots.js drawAstronaut) at RAIL_ASTRO px. ASTRO_PX is the room a parked bot leaves between itself and its planet for the cable.
 const ASTRO_PX = 16
 const RAIL_ASTRO = 26
@@ -394,7 +395,7 @@ function buildBackdrop() {
   })
   const far = starLayer(Math.round(260 * area), 0.3, 0.6, 0.2, 0.45, 14, 31, COL.cyan)
   const mid = starLayer(Math.round(80 * area), 0.6, 1.05, 0.4, 0.75, 30, 32, COL.lilac)
-  // No near layer of large soft glow stars any more (since 1.1): on a big monitor they read as moons.
+  // No near layer of large soft glow stars any more (concept 3, 2026-12-18): on a big monitor they read as moons.
   back = { bg, far, mid, twinkle: OrbitScenery.twinkleStars(W + 60, H + 60, rng) }
 }
 
@@ -511,29 +512,41 @@ function layout(snap) {
 
   // Orca bots (the `bots` setting): stations and satellites on one ring outside the bezel, apart from the planets. snap.bots is
   // missing while the worker and the panel are on different versions, and empty when the setting is off: then nothing is added.
-  // Orbit 1.2 ("Docked at home"): a bot's home is its first bound project the sky draws (the worker names each one's body,
+  // Orbit 1.2 (concept 2, "Docked at home"): a bot's home is its first bound project the sky draws (the worker names each one's body,
   // null when hidden or unchecked); it docks there and keeps no rim seat. Its other drawn bound projects get a dotted gold lane.
   const drawnHome = (id) => !!id && (id === 'sun' ? !noSun : !!S.byId.get(id) && S.byId.get(id).kind === 'planet')
   const boundTo = (x) => [...new Set((Array.isArray(x.projects) ? x.projects : []).map((q) => q && q.planet).filter(drawnHome))]
   const homeOf = (x) => boundTo(x)[0] || null
   const botPlan = OrbitBots.planBots(snap.bots, REACH, hash, homeOf)
   const botById = new Map((snap.bots || []).map((x) => [x.id, x]))
-  // Each bot's place comes from its state (bots.js placeOf): the outer ring (orbitR, T, phase0 below), the clearing, round it, or parked
-  // by a planet; place() puts it there each frame. Its workers are not drawn in the sky (since 1.1): one cable runs from it to the planet
-  // it parks by, with how many it has out, and the rail names each worker (rail.js).
-  S.clearR = noSun ? 0 : Math.max(sunSize, sunPlan.outerR) + 8 // the least distance from the middle a bot in the clearing keeps
-  S.aroundR = Math.max(OrbitBots.AROUND_R, S.clearR + 22)
+  // Each bot's place comes from its state (bots.js placeOf): its rim seat (orbitR, phase0 below; every seat turns with one period,
+  // RIM_T, so they stay evenly spaced), round the middle, docked or parked by a planet; place() puts it there each frame. Its workers are
+  // not drawn in the sky (concept 3): one cable runs from it to the planet it parks by, with how many it has out, and the rail names each
+  // worker (rail.js).
+  S.aroundR = Math.max(OrbitBots.AROUND_R, (noSun ? 0 : Math.max(sunSize, sunPlan.outerR) + 8) + 22) // round the middle, clear of a sun
   for (const it of botPlan.items) {
     const bot = botById.get(it.id)
     const bound = boundTo(bot)
-    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: 1, bot, name: bot.name, home: bound[0] || null, lanes: bound.slice(1), orbitR: it.orbitR, T: it.T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
+    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: 1, bot, name: bot.name, home: bound[0] || null, lanes: bound.slice(1), orbitR: it.orbitR, T: OrbitBots.RIM_T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
   }
   const drawn = (id) => {
     const at = id === 'sun' ? (noSun ? null : sun) : S.byId.get(id)
     return !!at && (at.kind === 'planet' || at.kind === 'sun')
   }
-  S.cables = OrbitRail.cables(snap.bots, drawn)
-  S.rail = OrbitRail.cards(snap.bots, (id) => (drawn(id) ? (id === 'sun' ? sun.name || 'the sun' : S.byId.get(id).name) : null))
+  // stuck workers (the slack cable): working with no progress for the gear's "Stuck after" (rail.js quietOf), judged when a snapshot lands
+  // and again each STUCK_TICK_MS (a worker can go quiet with no new snapshot)
+  const now = Date.now()
+  const after = stuckAfterMs(snap)
+  S.cables = OrbitRail.cables(snap.bots, drawn, now, after)
+  S.rail = OrbitRail.cards(snap.bots, (id) => (drawn(id) ? (id === 'sun' ? sun.name || 'the sun' : S.byId.get(id).name) : null), now, after)
+  S.stuck = OrbitRail.stuckBots(snap.bots, now, after)
+  // to-do beads: a list finished less than 10 minutes ago is a small win, one still star by its planet (rail.js winStars)
+  S.winLists = [
+    ...(snap.inner || []).flatMap((m) => m.agents.map((a) => ({ planet: 'sun', todo: a.todo }))),
+    ...(snap.planets || []).flatMap((p) => p.moons.flatMap((m) => m.agents.map((a) => ({ planet: 'p:' + p.id, todo: a.todo })))),
+    ...(snap.bots || []).flatMap((x) => (Array.isArray(x.astronauts) ? x.astronauts : []).map((a) => ({ planet: a.planet, todo: a.todo })))
+  ].filter((x) => x.todo && drawn(x.planet))
+  S.stars = OrbitRail.winStars(S.winLists, now)
 
   // faint rings: the planets' own orbits round the sun (the bezel is drawn on its own), and the worktree rings added by addSystem
   const seen = new Set()
@@ -573,8 +586,8 @@ function pos(b) {
 
 // Every body's place for this clock. The planets take their orbit slots, then the force field (field.js) pushes apart any whose
 // keep-out circles overlap, then the agents are placed round their planet's final spot. The sun stays the fixed center (D17).
-// Bots (bots.js placeOf): the ones in the clearing and round it join the field, so they keep apart from each other and from the planets;
-// then a parked bot takes its spot beside its planet's final place, a resting one its ring slot, and astronauts float by their planets.
+// Bots (bots.js placeOf): the ones round the middle join the field, so they keep apart from each other and from the planets; then a
+// docked or parked bot takes its spot beside its planet's final place, every other one its rim seat, and astronauts float by their planets.
 // dt: seconds since the last frame, for a bot's glide between places (0 on a snapshot; reduced motion jumps).
 function place(dt) {
   const planets = []
@@ -584,18 +597,11 @@ function place(dt) {
   }
   const bots = S.bodies.filter((b) => b.kind === 'bot')
   const inner = []
-  const byPlace = (k) => bots.filter((b) => OrbitBots.placeOf(b.bot, b.home) === k)
-  const centre = byPlace('clearing')
   const u = sxOf()
   const keepB = (b) => OrbitBots.keepOf(b.bot.kind, b.botSize, u)
-  const keep = centre.reduce((m, b) => Math.max(m, keepB(b)), 0)
-  const cs = OrbitBots.centreSpots(centre.length, S.clearR ? S.clearR + keep : 0, keep)
-  centre.forEach((b, i) => (setBot(b, 'clearing:' + i + '/' + centre.length, cs[i], 1, dt), inner.push(b)))
-  const around = byPlace('around')
-  // round the clearing: outside the clearing's bots (their spots plus their keep), and never inside AROUND_R
-  const clearOut = cs.reduce((m, c) => Math.max(m, Math.hypot(c.x, c.y)), 0) + keep
-  const aroundR = Math.max(S.aroundR, centre.length ? clearOut + around.reduce((m, b) => Math.max(m, keepB(b)), 0) * 1.3 : 0)
-  const as = OrbitBots.aroundSpots(around.length, aroundR)
+  // a chat-only working bot: round the middle (no bot sits in the middle itself since concept 2: one that needs you keeps its rim seat)
+  const around = bots.filter((b) => OrbitBots.placeOf(b.bot, b.home) === 'around')
+  const as = OrbitBots.aroundSpots(around.length, S.aroundR)
   around.forEach((b, i) => (setBot(b, 'around:' + i + '/' + around.length, as[i], 1, dt), inner.push(b)))
   const ky = OrbitTilt.project(0, S.sy / S.sx, S.tilt).y // the sky is drawn taller than wide (and the view angle flattens it); the field measures on screen so its circles are circles
   const field = [...planets.map((b) => ({ x: b.x, y: b.y, r: b.size })), ...inner.map((b) => ({ x: b.x, y: b.y, r: keepB(b) }))]
@@ -611,7 +617,7 @@ function place(dt) {
   const parked = [] // [screen x, screen y, drawn reach in px] of the bots parked so far this frame
   for (const b of bots) {
     const where = OrbitBots.placeOf(b.bot, b.home)
-    if (where === 'clearing' || where === 'around') continue
+    if (where === 'around') continue
     const p = where === 'parked' ? S.byId.get(OrbitBots.parkPlanet(b.bot)) : where === 'docked' ? S.byId.get(b.home) : null
     if (p) {
       // a docked bot at rest is drawn smaller; docked and busy (its halo and pill on the dock), or parked, at PARK_SCALE
@@ -692,7 +698,7 @@ function cableRoom(b, p, u) {
 }
 const PARK_HARD = 1e4 // parkSpot's over: past the edge ranks after on another parked bot, which ranks after only on a planet
 // A bot's place this frame: it glides toward target (bots.js glide), and its drawn size eases to scale (1; PARK_SCALE parked; RIM_SCALE
-// resting on the rim).
+// in its rim seat, whatever its state).
 function setBot(b, key, target, scale, dt) {
   const g = OrbitBots.glide(S.glide.get(b.id) || null, key, target, dt, S.reduced)
   S.glide.set(b.id, g)
@@ -881,7 +887,7 @@ function render(t) {
   }
 
   // Where each busy bot's label goes, decided before the planet names so a name moves out of a label's way (bot labels carry state).
-  // Under the bot; when that lands on another bot's label (two side by side in the clearing) or on its astronauts, above it, then
+  // Under the bot; when that lands on another bot's label (two side by side round the middle) or on its astronauts, above it, then
   // further down, then further up.
   const botLabs = new Map()
   S.botLabs = botLabs // where they went this frame (tests read it)
@@ -902,16 +908,16 @@ function render(t) {
       if (b.kind !== 'bot') continue
       const nSub = OrbitBots.moonSubs(b.bot).filter((x) => x.state === 'working').length // a worker drawn as an astronaut is not counted twice
       const nAstro = OrbitBots.liveAstronauts(b.bot).length
-      const busy = b.bot.state === 'working' || b.bot.state === 'needs-you'
+      // no needs-you pill (concept 2): a bot that needs you is labelled as at rest (none on the rim, its gold name at a dock, its workers
+      // when it has some out); the amber ring on it, the edge tab and the drawer say that it waits
+      const busy = b.bot.state === 'working'
       const dock = b.where === 'dock' // a docked bot's label is gold: its pill's rim while busy, its plain name at rest
       const plain = !busy && !nSub && !nAstro
       if (plain && !dock) continue
       // an idle bot whose workers or subagents still run is labelled in the working colour: its turn is over, its work is not
-      const st = busy ? b.bot.state : 'working'
-      const need = st === 'needs-you'
       const subTxt = nSub + (nSub === 1 ? ' subagent' : ' subagents')
       const head = b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name
-      const txt = plain ? head : busy ? head + ' · ' + (need ? 'needs you' : 'working') + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : nSub ? head + ' · ' + subTxt + ' working' : head + ' · ' + nAstro + (nAstro === 1 ? ' worker' : ' workers') + ' out'
+      const txt = plain ? head : busy ? head + ' · working' + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : nSub ? head + ' · ' + subTxt + ' working' : head + ' · ' + nAstro + (nAstro === 1 ? ' worker' : ' workers') + ' out'
       g.font = (plain ? '500 ' : '600 ') + FONT_BOT + 'px ' + SANS // set only when a label is placed: a sky with no busy bot draws exactly as before
       const tw = g.measureText(txt).width
       const pw = tw + (plain ? 4 : 16)
@@ -945,7 +951,7 @@ function render(t) {
       const x = at[0]
       const y = at[1]
       placed.push(rectAt(at))
-      botLabs.set(b.id, { txt, x, y, pw, ph, need, col: dock && !need ? COL.gold : OrbitBots.BEAM[st], al: dimmed(b), dock, plain })
+      botLabs.set(b.id, { txt, x, y, pw, ph, col: dock ? COL.gold : OrbitBots.BEAM.working, al: dimmed(b), dock, plain })
     }
   }
   // Planet names: a busy planet's name always shows; an idle one's shows when it does not land on a name already placed (the sun's,
@@ -983,8 +989,10 @@ function render(t) {
       [clamp(x, tw / 2 + 6, SW - tw / 2 - 6), y - r - FONT_PLANET - 10]
     ]
     const rectOf = ([lx, ly]) => [lx - tw / 2, ly - FONT_PLANET, tw, FONT_PLANET + 4]
-    const free = (sl) => !hits(rectOf(sl)) && !onPlanet(rectOf(sl), b)
-    const slot = slots.find(free) || slots[0]
+    // a name never runs off the panel's top or bottom edge; zoomed into one planet the camera crops the sky on purpose, and names go with it
+    const inside = (r) => !!S.zoomId || (r[1] >= 0 && r[1] + r[3] <= H)
+    const free = (sl) => inside(rectOf(sl)) && !hits(rectOf(sl)) && !onPlanet(rectOf(sl), b)
+    const slot = slots.find(free) || slots.find((sl) => inside(rectOf(sl))) || slots[0]
     b.lx = slot[0]
     b.ly = slot[1]
     const rect = rectOf(slot)
@@ -1090,20 +1098,28 @@ function render(t) {
     OrbitBots.drawBot(g, { x, y, u: sxOf() * (b.scale || 1), kind: b.bot.kind, state: b.bot.state, chats: b.bot.chats, alpha: dimmed(b), pulse, t: S.t, still, light: Math.atan2(sy0 - y, sx0 - x), make: makeCanvas, dpr: S.dpr })
     drawSubs(x, y, Math.max(10, rpx(b.size) * 1.25), OrbitBots.moonSubs(b.bot), dimmed(b), (hash(b.id) % 100) / 16) // its workers are astronauts, not moons
   }
-  // A busy bot's cable (since 1.1): one lilac line from its hull to its planet's edge, with a badge on it that says how many workers it
+  // A busy bot's cable (concept 3): one lilac line from its hull to its planet's edge, with a badge on it that says how many workers it
   // has out (rail.js cables). The rail names them. Drawn after the bodies' planets and before the bots, so the bot sits on its end.
   const drawCables = () => {
     for (const c of cableAt) {
       const al = dimmed(c.o)
-      g.strokeStyle = rgba(COL.lilac, 0.8 * al)
+      g.strokeStyle = rgba(COL.lilac, (c.slack ? SLACK_ALPHA : 0.8) * al)
       g.lineWidth = Math.max(2, 1.6 * u)
       g.beginPath()
       g.moveTo(c.hx, c.hy)
+      if (c.slack) {
+        g.save()
+        g.setLineDash([6 * u + 2, 5 * u + 2])
+        g.quadraticCurveTo(c.cx, c.cy, c.px, c.py)
+        g.stroke()
+        g.restore()
+        continue
+      }
       g.lineTo(c.px, c.py)
       g.stroke()
     }
   }
-  // Orbit 1.2: each docked bot sits on a short gold arc round its home planet (an arc of the circle it docks on), and a dotted
+  // Orbit 1.2 (concept 2): each docked bot sits on a short gold arc round its home planet (an arc of the circle it docks on), and a dotted
   // gold lane runs from it to each other bound project the sky draws, with a small gold dot where it lands. Drawn with the cables.
   const drawDocks = () => {
     for (const d of dockAt) {
@@ -1148,31 +1164,19 @@ function render(t) {
       g.fillStyle = 'rgba(223,247,255,' + al + ')'
       g.fillText(String(c.n), c.bx, c.by + 0.5)
       g.textBaseline = 'alphabetic'
+      if (c.dot) amberDot(c.bx + BADGE_R * 0.74, c.by - BADGE_R * 0.74, al)
     }
+    // a docked bot has no cable (its workers are at home): a stuck one there puts the amber dot on the dock, by the bot
+    for (const d of dockAt) if (d.stuck) amberDot(d.x + d.ring * 0.7, d.y + d.ring * 0.7, dimmed(d.o))
   }
-  // The clearing: while a bot needs you it sits in the middle of the sky, on a faint amber clearing (Orbit 1.3: calm, no red). None there: empty sky.
-  const drawClearing = () => {
-    const there = S.bodies.filter((b) => b.kind === 'bot' && b.where === 'clearing')
-    if (!there.length) return
-    let r = 0
-    for (const b of there) r = Math.max(r, Math.hypot(scrX(b.x) - sx0, scrY(b.y) - sy0) + rpx(OrbitBots.keepOf(b.bot.kind, b.botSize, sxOf())) * 2.2)
-    r = Math.max(r, rpx(24))
-    const cg = g.createRadialGradient(sx0, sy0, 0, sx0, sy0, r)
-    cg.addColorStop(0, 'rgba(255,184,92,' + 0.08 * (z ? 0.35 : 1) + ')')
-    cg.addColorStop(0.55, 'rgba(255,184,92,' + 0.04 * (z ? 0.35 : 1) + ')')
-    cg.addColorStop(1, 'rgba(255,184,92,0)')
-    g.fillStyle = cg
-    g.beginPath()
-    g.arc(sx0, sy0, r, 0, TAU)
-    g.fill()
-  }
-  // A working or needs-you bot carries a label under it, in its colour: name, state and how long ("Scout · working 4m"). Drawn over
-  // every body, so nothing hides it, at any view angle. Idle and paused bots have none (the card names them). Placed by botLabs above.
+  // A working bot carries a label under it: name, state and how long ("Scout · working 4m"); one with workers out, how many. Drawn over
+  // every body, so nothing hides it, at any view angle. Idle, paused and needs-you bots have none (the card names them; the amber ring,
+  // the edge tab and the drawer say one waits). Placed by botLabs above.
   const drawBotLabel = (b) => {
     const L = botLabs.get(b.id)
     if (!L) return
     if (L.plain) {
-      // a docked bot at rest: its name in gold, no pill
+      // a docked bot at rest: its name in gold, no pill (concept 2)
       g.font = '500 ' + FONT_BOT + 'px ' + SANS
       g.textAlign = 'center'
       g.textBaseline = 'alphabetic'
@@ -1182,15 +1186,15 @@ function render(t) {
     }
     g.font = '600 ' + FONT_BOT + 'px ' + SANS
     g.fillStyle = 'rgba(6,8,20,' + 0.82 * L.al + ')'
-    g.strokeStyle = rgba(L.col, (L.need ? 0.6 + 0.4 * pulse : 0.85) * L.al)
-    g.lineWidth = L.need ? 1.6 : 1.2
+    g.strokeStyle = rgba(L.col, 0.85 * L.al)
+    g.lineWidth = 1.2
     g.beginPath()
     g.roundRect(L.x - L.pw / 2, L.y - FONT_BOT - 2, L.pw, L.ph, L.ph / 2)
     g.fill()
     g.stroke()
     g.textAlign = 'center'
     g.textBaseline = 'alphabetic'
-    g.fillStyle = rgba(L.need ? [255, 214, 218] : [236, 228, 255], L.al)
+    g.fillStyle = rgba([236, 228, 255], L.al)
     g.fillText(L.txt, L.x, L.y + 1)
   }
   // thin links between the agents of one project; a finishing agent's link fades with it
@@ -1233,14 +1237,12 @@ function render(t) {
   if (!tilted) {
     drawSun()
     drawLinks()
-    drawClearing()
     bodies.filter((b) => b.kind === 'planet').forEach(drawBody)
     drawDocks()
     drawCables()
     for (const kind of ['moonlet', 'bot']) bodies.filter((b) => b.kind === kind).forEach(drawBody)
     drawBadges()
   } else {
-    drawClearing()
     drawLinks()
     // the cables lie on the plane under every body (a nearer planet covers one, as it covers an orbit), then the bodies far to near; a
     // stable sort keeps the kind order (planet, agent, bot) among bodies at one depth
@@ -1253,6 +1255,7 @@ function render(t) {
     bodies.filter((b) => b.kind === 'planet').forEach(drawName)
   }
   bodies.filter((b) => b.kind === 'bot').forEach(drawBotLabel)
+  drawWinStars(dimmed)
 
   if (!sun.hidden) {
     g.font = '500 ' + FONT_SUN + 'px ' + SANS
@@ -1311,13 +1314,33 @@ function dockSpots() {
       const edge = rpx(q.size) + 6
       lanes.push({ planet: id, x: qx - ((qx - x) / len) * edge, y: qy - ((qy - y) / len) * edge })
     }
-    out.push({ bot: o.bot.id, planet: o.home, o, x, y, px, py, r: Math.hypot(x - px, y - py), a: Math.atan2(y - py, x - px), lanes })
+    // stuck: its stuck workers no cable shows (rail.js stuckBots less the ones on its cable), for the amber dot on the dock
+    const onCable = S.cables.filter((c) => c.bot === o.bot.id).reduce((n, c) => n + (c.stuck || 0), 0)
+    const stuck = Math.max(0, (S.stuck || []).filter((w) => w.bot === o.bot.id).length - onCable)
+    out.push({ bot: o.bot.id, planet: o.home, o, x, y, px, py, r: Math.hypot(x - px, y - py), a: Math.atan2(y - py, x - px), lanes, stuck, ring: ringPx(o, sxOf()) })
   }
   S.dockAt = out
   return out
 }
 // Where each cable runs on screen this frame: from the bot's hull (the wheel's rim, or the satellite's box) to its planet's edge, and its
 // count badge on the bot's busy ring. Kept on S.cableAt for the tests.
+// The slack cable (stuck-1, 2026-12-19): when every worker on a cable is stuck it sags (a curve SLACK_SAG of its length below the line),
+// dashes and dims; when any is, its badge wears a small amber dot. All of it is still: nothing here reads the clock or the motion setting.
+const SLACK_SAG = 0.16
+const SLACK_MIN_PX = 6
+const SLACK_ALPHA = 0.42
+const STUCK_DOT = 3.4
+const STUCK_TICK_MS = 30 * 1000
+const stuckAfterMs = (snap) => {
+  const m = Number(snap && snap.settings && snap.settings.stuckAfter)
+  return (Number.isFinite(m) && m > 0 ? m : 20) * 60 * 1000
+}
+const amberDot = (x, y, al) => {
+  g.fillStyle = rgba(COL.hot, 0.95 * al)
+  g.beginPath()
+  g.arc(x, y, STUCK_DOT, 0, TAU)
+  g.fill()
+}
 function cableSpots() {
   const out = []
   for (const c of S.cables) {
@@ -1339,7 +1362,10 @@ function cableSpots() {
     const ey = py - uy * edge
     // the badge sits on the bot's busy ring where the cable leaves it (the Designer's mock), so it reads as the bot's count
     const ring = ringPx(o, sxOf())
-    out.push({ ...c, o, p, hx, hy, px: ex, py: ey, bx: ox + ux * ring, by: oy + uy * ring })
+    // a slack cable hangs below the straight line (screen down), by SLACK_SAG of its length at the middle
+    const slack = c.stuck > 0 && c.stuck === c.n
+    const sag = slack ? Math.max(SLACK_MIN_PX, Math.hypot(ex - hx, ey - hy) * SLACK_SAG) : 0 // a short cable still visibly droops
+    out.push({ ...c, o, p, hx, hy, px: ex, py: ey, bx: ox + ux * ring, by: oy + uy * ring, slack, dot: c.stuck > 0, cx: (hx + ex) / 2, cy: (hy + ey) / 2 + sag * 2 })
   }
   S.cableAt = out
   return out
@@ -1430,6 +1456,37 @@ function shootingStar(b, x, y, u, sx0, sy0) {
   g.fill()
 }
 
+// ---------------------------------------------------------------- the small win's star (to-do beads, rail.js winStars)
+// One still star, soft green, up and to the right of a planet whose agent or worker finished its to-do list less than 10 minutes ago.
+// It has no label (the sky gets no more words: the rail and the hover card say which list) and no motion of its own: no twinkle, no
+// pulse, the same size and brightness at any clock; it rides with its planet like the planet's name. S.starAt: what the last frame drew,
+// relative to the planet, for the tests.
+function drawWinStars(dimmed) {
+  S.starAt = []
+  for (const st of S.stars || []) {
+    const b = st.planet === 'sun' ? S.byId.get('sun') : S.byId.get(st.planet)
+    if (!b || b.hidden) continue
+    const r = rpx(b.size)
+    const dx = r * 0.95 + 4
+    const dy = -(r * 1.05 + 4)
+    const sz = 6.5
+    const x = scrX(b.x) + dx
+    const y = scrY(b.y) + dy
+    const al = dimmed(b)
+    g.fillStyle = rgba(COL.grn, 0.9 * al)
+    g.beginPath()
+    for (let i = 0; i < 8; i++) {
+      const rr = i % 2 ? sz * 0.36 : sz
+      const a = -Math.PI / 2 + (i * Math.PI) / 4
+      if (i === 0) g.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr)
+      else g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr)
+    }
+    g.closePath()
+    g.fill()
+    S.starAt.push({ planet: st.planet, dx, dy, sz, al })
+  }
+}
+
 // ---------------------------------------------------------------- card
 
 // ", 2 working" after the bot count in the status line (needs-you bots are in the "need you" count already)
@@ -1438,7 +1495,10 @@ function botBusy(bots) {
   return n ? ', ' + n + ' working' : ''
 }
 function fmtClock(since) {
-  const s = Math.max(0, Math.floor((Date.now() - since) / 1000))
+  return fmtSpan(Date.now() - since)
+}
+function fmtSpan(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000))
   if (s < 60) return s + 's'
   const m = Math.floor(s / 60)
   if (m < 60) return m + 'm'
@@ -1473,6 +1533,7 @@ function cardHtml(b) {
     return '<ul class="subs">' + li.join('') + '</ul>'
   }
   const row = (k, v) => (v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : '')
+  if (b.kind === 'worker') return workerCardHtml(b.w)
   if (b.kind === 'sun' || b.kind === 'moonlet') {
     const a = b.agent
     if (!a && b.kind === 'sun' && b.mode === 'project') return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · ' + b.count + (b.count === 1 ? ' agent' : ' agents') + '</div>'
@@ -1485,10 +1546,11 @@ function cardHtml(b) {
     if (story && !title.includes(story.split(' ')[0])) title = title + ' · ' + story
     let state = '<b>' + st + '</b> · <span data-clock="' + a.since + '">' + fmtClock(a.since) + '</span>'
     if (a.state === 'done') state = '<b>' + (a.outcome ? OUTCOME[a.outcome] : 'done') + '</b> · ' + '<span data-clock="' + a.since + '">' + fmtClock(a.since) + '</span> ago'
-    return '<h3>' + esc(title) + '</h3><div class="st ' + (need ? 'need' : a.state) + '">' + state + '</div><dl>' + row('ticket', story) + row('agent', a.agent) + row('phase', a.phase) + row('worktree', b.worktree) + row('branch', b.branch) + row('project', b.project) + '</dl>' + subsHtml(a.subs) + (b.pinNote ? '<div class="note">' + esc(b.pinNote) + '</div>' : '')
+    return '<h3>' + esc(title) + '</h3><div class="st ' + (need ? 'need' : a.state) + '">' + state + '</div><dl>' + row('ticket', story) + row('agent', a.agent) + row('phase', a.phase) + row('worktree', b.worktree) + row('branch', b.branch) + row('project', b.project) + '</dl>' + subsHtml(a.subs) + todoHtml(a.todo) + (b.pinNote ? '<div class="note">' + esc(b.pinNote) + '</div>' : '')
   }
   if (b.kind === 'bot') {
     const x = b.bot
+    if (x.state === 'needs-you') return waitCardHtml(b, esc)
     let st = '<b>' + BOT_STATE[x.state] + '</b>'
     if (x.since && (x.state === 'working' || x.state === 'needs-you')) st += ' · <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>'
     else if (x.state !== 'paused') st += x.lastActivityAt ? ' · last message <span data-clock="' + x.lastActivityAt + '">' + fmtClock(x.lastActivityAt) + '</span> ago' : ' · no chat activity yet'
@@ -1511,7 +1573,55 @@ function cardHtml(b) {
   return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · no live agents</div>'
 }
 
+// A bot that needs you (concept 2, 2026-12-20): one card in place of a pill in the sky. Its name, "needs you · 2h 5m", the question it
+// waits on (its oldest item in the drawer), "not bound to a project · idle since 09:02" (or its project), and what a click does.
+function waitCardHtml(b, esc) {
+  const x = b.bot
+  const w = botWait(x)
+  const qi = w ? Math.max(0, firstOpenQi(w)) : -1
+  const ask = w ? (w.questions[qi] && w.questions[qi].prompt) || w.title : ''
+  const names = (x.projects || []).map((q) => q && q.name).filter(Boolean)
+  const idle = x.lastActivityAt || x.since
+  const where = (names.length ? names.join(', ') : 'not bound to a project') + (idle ? ' · idle since ' + fmtTime(idle) : '')
+  const note = b.pinNote ? b.pinNote : w ? 'click: open it in the drawer' : x.chat ? 'Click to open its chat.' : 'No open chat to show.'
+  return '<h3>' + esc(x.name) + '</h3><div class="st bot-needs-you"><b>needs you</b>' + (x.since ? ' · <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>' : '') + '</div>' + (ask ? '<div class="ask">' + esc(ask) + '</div>' : '') + '<div class="where">' + esc(where) + '</div><div class="note">' + esc(note) + '</div>'
+}
+
+// ---------------------------------------------------------------- to-do beads (Designer's cards concept 2, rail.js todoView)
+// On a card: the beads and "3 done · 4 to go", the done steps folded to "✓ 3 done ▸", the current step with when it began ("since
+// 10:19 · 6m", concept 3's timing), then the steps to go, an added one with when Orbit first saw it. No list: one quiet line.
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+function fmtTime(ms) {
+  const d = new Date(ms)
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+}
+function beadsHtml(v) {
+  return '<span class="beads">' + v.beads.map((x) => '<i class="bead ' + x.state + (x.added ? ' added' : '') + '"></i>').join('') + '</span>' + (v.more ? '<span class="more">+' + v.more + '</span>' : '')
+}
+function todoHtml(list) {
+  const v = OrbitRail.todoView(list, Date.now())
+  if (!v) return list === undefined ? '' : '<div class="todo-card none">no to-do list</div>'
+  const head = '<div class="todo-head">' + beadsHtml(v) + '<span class="count' + (v.win ? ' win' : '') + '">' + (v.finished ? 'all done' : v.done + ' done · ' + v.left + ' to go') + '</span></div>'
+  const li = []
+  if (v.done) li.push('<li class="fold">✓ ' + v.done + ' done ▸</li>')
+  for (const x of v.items) {
+    if (x.state === 'done') continue
+    const blocked = Array.isArray(x.blockedOn) && x.blockedOn.length ? 'blocked on ' + escHtml(x.blockedOn.join(', ')) : ''
+    const right = x.state === 'now' && v.nowSince ? 'since ' + fmtTime(v.nowSince) + ' · <span data-clock="' + v.nowSince + '">' + fmtClock(v.nowSince) + '</span>' : blocked || (x.added ? 'added ' + fmtTime(x.added) : '')
+    li.push('<li class="' + x.state + (blocked ? ' blocked' : '') + '"><span class="m">' + (x.state === 'now' ? '●' : '○') + '</span><span class="d">' + escHtml(x.text) + '</span>' + (right ? '<span class="w">' + right + '</span>' : '') + '</li>')
+  }
+  return '<div class="todo-card' + (v.win ? ' win' : '') + '">' + head + '<ul class="todo">' + li.join('') + '</ul></div>'
+}
+// A rail row's card: the worker's task, its bot and how long, then its list.
+function workerCardHtml(w) {
+  const st = w.quiet !== undefined ? 'no progress ' + fmtSpan(w.quiet) : ROW_STATE[w.state] || w.state
+  const grew = OrbitRail.todoView(w.todo, Date.now())
+  const note = grew && grew.items.some((x) => x.added) ? 'The list grew; done steps never move back.' : 'Click to ' + RAIL_GO[railGo(w)](w) + '.'
+  return '<h3>' + escHtml(w.label) + '</h3><div class="st ' + (w.state === 'needs-you' ? 'need' : w.state) + '"><b>' + escHtml(st) + '</b> · ' + escHtml(w.bot) + ' · worker · <span data-clock="' + w.since + '">' + fmtClock(w.since) + '</span></div>' + todoHtml(w.todo || null) + '<div class="note">' + escHtml(note) + '</div>'
+}
+
 function showCard(b, pinned) {
+  S.cardRow = b.kind === 'worker' ? b.row : null // a rail row's card sits beside the rail, level with the row, never over the rail
   card.innerHTML = cardHtml(b)
   card.hidden = false
   card.classList.toggle('pinned', !!pinned)
@@ -1532,6 +1642,12 @@ function placeCard() {
   const ch = card.offsetHeight
   let x = S.pointer.x - box.left + 14
   let y = S.pointer.y - box.top + 14
+  if (S.cardRow && typeof S.cardRow.getBoundingClientRect === 'function') {
+    const rail = railEl.getBoundingClientRect()
+    const r = S.cardRow.getBoundingClientRect()
+    if (rail.width > 0) x = rail.left - box.left - cw - 10
+    if (r.height > 0) y = r.top - box.top - 8
+  }
   if (x + cw > skyW - 6) x = S.pointer.x - box.left - cw - 14
   if (y + ch > box.height - 6) y = S.pointer.y - box.top - ch - 14
   card.style.left = clamp(x, 6, Math.max(6, skyW - cw - 6)) + 'px'
@@ -1604,7 +1720,10 @@ cv.addEventListener('click', async (ev) => {
     return
   }
   if (b.kind === 'bot') {
-    // Open the bot's chat. The worker runs `orca bot chats open` for the chat it read last; the panel only names the bot.
+    // A bot that needs you: its item opens in the drawer, and you stay in Orbit (concept 2, 2026-12-20; stay where you are).
+    const wait = botWait(b.bot)
+    if (wait) return openDecideAt(wait)
+    // Otherwise open the bot's chat. The worker runs `orca bot chats open` for the chat it read last; the panel only names the bot.
     try {
       const r = await orca.plugin.request('orbit.bot.open', { id: b.bot.id })
       pinCard(b, r && r.ok ? 'Opened its chat.' : (r && r.message) || 'Could not open its chat.', r && r.ok ? 1400 : 0)
@@ -1655,8 +1774,9 @@ $('back').addEventListener('click', () => zoom(null))
 addEventListener('keydown', (e) => {
   const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')
   if ((e.key === 'd' || e.key === 'D') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) return toggleDecide()
+  if (!e.metaKey && !e.ctrlKey && !e.altKey && !typing && decideKey(e)) return e.preventDefault()
   if (e.key === 'Escape' && S.decideOpen) return toggleDecide(false)
-  if (e.key === 'Escape' && S.onlyKind) return filterSky(null)
+  if (e.key === 'Escape' && (S.onlyKind || S.onlyAway)) return filterSky(null)
   if (e.key === 'Escape' && S.settingsOpen) return toggleSettings(false)
   if (e.key === 'Escape') return S.pinnedId ? unpin() : S.zoomId && zoom(null)
 })
@@ -1673,6 +1793,7 @@ setInterval(() => {
   orca.plugin.request('orbit.perf', { mean, ball, p95: a[Math.floor(k * 0.95)], frames: k, w: S.w, h: S.h, dpr: S.dpr, reduced: S.reduced }).catch(() => {})
 }, 30000)
 
+// ---------------------------------------------------------------- dom
 function el(tag, cls, text, parent) {
   const n = document.createElement(tag)
   if (cls) n.className = cls
@@ -1687,9 +1808,8 @@ function el(tag, cls, text, parent) {
 
 const setEl = $('settings')
 const gearBtn = $('gear')
-const SET = { sig: '', checks: new Map(), center: null, agent: null, label: null, hint: null, motion: null, msg: null, reload: null, body: null }
+const SET = { sig: '', checks: new Map(), center: null, agent: null, label: null, hint: null, still: null, stillNote: null, stuckAfter: null, msg: null, reload: null, body: null }
 const angleText = (v) => (Math.round(Number(v) || 0) === 0 ? '0° · top-down' : Math.round(Number(v)) + '°')
-const MOTION_LABEL = { auto: 'Follow the system', reduced: 'Reduced (a still frame)', full: 'Full motion' }
 
 function setMsg(text, bad) {
   if (!SET.msg) return
@@ -1713,7 +1833,7 @@ function toggleSettings(open) {
     hideCard()
     SET.sig = ''
     renderSettings()
-    const x = setEl.querySelector('.tray-x')
+    const x = setEl.querySelector('.sheet-x')
     if (x) x.focus({ preventScroll: true })
   } else gearBtn.focus({ preventScroll: true })
 }
@@ -1746,9 +1866,9 @@ function renderSettings() {
   const snap = S.snap
   if (!snap || !snap.projects || !snap.settings) {
     setEl.textContent = ''
-    const head = el('div', 'tray-head', null, setEl)
+    const head = el('div', 'sheet-head', null, setEl)
     el('h2', '', 'Settings', head)
-    return void el('div', 'tray-empty', 'Reading the settings…', setEl)
+    return void el('div', 'sheet-empty', 'Reading the settings…', setEl)
   }
   const st = snap.settings
   const rows = snap.projects
@@ -1766,13 +1886,17 @@ function renderSettings() {
   SET.hint.textContent = centerHint(st)
   showField(SET.label, ck !== 'none')
   if (document.activeElement !== SET.label) SET.label.value = st.centerLabel || ''
-  SET.motion.value = S.motion
+  SET.still.checked = S.motion === 'reduced'
+  SET.stillNote.textContent = stillNote()
   if (!S.tiltDragging) {
     SET.tilt.value = String(Math.round(Number(st.tilt) || 0))
     SET.tiltOut.textContent = angleText(SET.tilt.value)
   }
   SET.scenery.checked = st.scenery !== false
+  SET.dusk.checked = st.dusk !== false
+  SET.labelSize.value = LABEL_SIZES[st.labelSize] ? st.labelSize : 'default'
   SET.bots.checked = !!st.bots
+  if (document.activeElement !== SET.stuckAfter) SET.stuckAfter.value = String(st.stuckAfter || 20)
   SET.botsNote.textContent = st.bots ? st.botsNote || 'Reading the bots…' : ''
   const shown = rows.filter((r) => r.shown).length
   SET.count.textContent = shown + ' of ' + rows.length + ' shown'
@@ -1783,9 +1907,9 @@ function buildSettings(rows) {
   SET.sig = JSON.stringify(rows.map((r) => [r.id, r.name, r.run]))
   SET.checks = new Map()
   setEl.textContent = ''
-  const head = el('div', 'tray-head', null, setEl)
+  const head = el('div', 'sheet-head', null, setEl)
   el('h2', '', 'Settings', head)
-  const x = el('button', 'tray-x', 'Close', head)
+  const x = el('button', 'sheet-x', 'Close', head)
   x.type = 'button'
   x.addEventListener('click', () => toggleSettings(false))
   const body = el('div', 'set-body', null, setEl)
@@ -1845,24 +1969,20 @@ function buildSettings(rows) {
   })
   agent.addEventListener('change', () => sendConfig({ center: agent.value.trim() || 'none' }))
 
-  // motion
+  // motion: the Still sky switch. On saves motion "reduced" (one still frame); off saves "auto" (follow the system). "full" (move even
+  // when the system asks for reduced motion) is left to the orbit.motion.set request (DEVELOP.md).
   const sm = el('div', 'set-sec', null, body)
   el('h3', 'set-h', 'Motion', sm)
-  const mo = el('select', 'set-select', null, sm)
-  mo.setAttribute('aria-label', 'Motion')
-  for (const k of ['auto', 'reduced', 'full']) {
-    const o = el('option', '', MOTION_LABEL[k], mo)
-    o.value = k
-  }
-  mo.addEventListener('change', async () => {
-    try {
-      await orca.plugin.request('orbit.motion.set', { motion: mo.value })
-      setMsg('')
-    } catch (e) {
-      setMsg('Could not save: ' + (e.code || e.message), true)
-    }
+  const stlab = el('label', 'set-check', null, sm)
+  const still = el('input', '', null, stlab)
+  still.type = 'checkbox'
+  still.addEventListener('change', async () => {
+    await setMotion(still.checked ? 'reduced' : 'auto')
   })
-  SET.motion = mo
+  el('span', '', 'Still sky', stlab)
+  el('p', 'set-hint', 'Draws one still frame: no orbits, spin, drift, twinkle, shooting stars or pulses. A new wait still turns amber and a finished agent green, where they are. Off, the sky moves unless your system asks for reduced motion.', sm)
+  SET.stillNote = el('p', 'set-hint', '', sm)
+  SET.still = still
 
   // view: the angle the plane is seen from, and the extra scenery
   const sv = el('div', 'set-sec', null, body)
@@ -1899,6 +2019,25 @@ function buildSettings(rows) {
   el('span', '', 'Extra scenery', slab)
   el('p', 'set-hint', 'A galaxy and nebula clouds far off, an asteroid belt, planet rings and air, orbit trails, a sun corona, twinkling stars and now and then a shooting star. Off draws the plain sky.', sv)
   SET.scenery = scenery
+  const dlab = el('label', 'set-check', null, sv)
+  const dusk = el('input', '', null, dlab)
+  dusk.type = 'checkbox'
+  dusk.addEventListener('change', () => sendConfig({ dusk: dusk.checked }))
+  el('span', '', 'Dusk', dlab)
+  el('p', 'set-hint', 'After about 90 minutes of deciding, a faint warmth rises from the bottom of the sky, a hint that a break is fine. A 30 minute break with nothing waiting folds it. It never moves or blinks.', sv)
+  SET.dusk = dusk
+  const lrow = el('div', 'set-row', null, sv)
+  const llab = el('label', 'set-lab', 'Label size', lrow)
+  llab.htmlFor = 'set-labels'
+  const ls = el('select', 'set-select', null, sv)
+  ls.id = 'set-labels'
+  for (const [k, t] of [['small', 'Small'], ['default', 'Default'], ['large', 'Large']]) {
+    const o = el('option', '', t, ls)
+    o.value = k
+  }
+  ls.addEventListener('change', () => sendConfig({ labelSize: ls.value }))
+  el('p', 'set-hint', 'The names of planets, the sun and bots in the sky, the hover card and the rows of the Out working rail. Default is 15 px planet names; small is 13, large 19. Labels stay inside the panel at every size.', sv)
+  SET.labelSize = ls
 
   // bots
   const sb = el('div', 'set-sec', null, body)
@@ -1908,10 +2047,24 @@ function buildSettings(rows) {
   bots.type = 'checkbox'
   bots.addEventListener('change', () => sendConfig({ bots: bots.checked }))
   el('span', '', 'Show Orca bots', blab)
-  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. It asks the orca command line tool every 45 seconds or so; with no tool, the ring stays empty. A working bot gets a bright ring, ripples and a label with how long; one waiting on you wears a steady amber ring and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
+  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. On by default; untick to hide them. It asks the orca command line tool every 45 seconds or so; with no tool, or no bots, the sky stays as it is, and it looks again every 10 minutes. A working bot gets a bright ring, ripples and a label with how long; one waiting on you wears a steady amber ring and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
   SET.botsNote = el('p', 'set-msg', '', sb)
   SET.bots = bots
-  el('p', 'set-hint', 'Decide now (D): a click on an option hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. "Open chat ↗" on a card is the only thing in the drawer that opens a chat. Orbit never types into a terminal.', sb)
+  // stuck workers (the slack cable): how long a working worker may show no progress before its cable goes slack
+  const srow = el('div', 'set-row', null, sb)
+  el('label', 'set-lab', 'Stuck after', srow)
+  const stuckAfter = el('input', 'set-text set-num', null, srow)
+  stuckAfter.type = 'number'
+  stuckAfter.min = '5'
+  stuckAfter.max = '240'
+  stuckAfter.step = '5'
+  stuckAfter.setAttribute('aria-label', 'Stuck after, in minutes')
+  stuckAfter.addEventListener('change', () => sendConfig({ stuckAfter: Number(stuckAfter.value) }))
+  el('span', 'set-msg', 'min', srow)
+  SET.stuckAfter = stuckAfter
+  el('p', 'set-hint', 'While you were away: when Orbit has not been on screen for 15 minutes or more, a card on top of the rail says what changed meanwhile, one line per kind (finished, failed in red, new waits, went idle, and a worker still stuck, listed once). Click a line to show only those in the sky. × or a minute folds it to one line until you are next away.', sb)
+  el('p', 'set-hint', 'A worker that is working but has written nothing to its session (no message, no tool call) and changed no status for this long counts as stuck: its bot\'s cable sags and dashes, an amber dot sits on its count (or on the dock of a bot at home), its row tops its card in the rail with "no progress 42m", and the scoreboard says how many. Nothing moves or blinks. 5 to 240 minutes; 20 by default.', sb)
+  el('p', 'set-hint', 'Decide now (D): a click on an option shows "Handing «option» to <bot>… undo" for 6 s, then hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. Undo in those 6 s sends nothing; closing the drawer or the panel does not cancel it. A round from the keys: with the drawer open, 1, 2, 3… pick an option on the focused wait, → or Enter moves to the next, ← back, Esc closes; no key opens a chat. "Open chat ↗" on a card is the only thing in the drawer that opens a chat. Orbit never types into a terminal.', sb)
 
   // plugin
   const sg = el('div', 'set-sec', null, body)
@@ -1936,10 +2089,10 @@ function buildSettings(rows) {
   body.scrollTop = keepScroll
 }
 
-// ---------------------------------------------------------------- the Out-working rail (rail.js)
+// ---------------------------------------------------------------- the Out-working rail (concept 3, rail.js)
 // One card per project with workers out: a small planet in its own colours, the project's name, which bots sent them and for how long,
-// then one row per worker: an astronaut in its state colour, the task name and the state. A click on a row focuses that worker's terminal
-// (orbit.focus, as a click on an agent dot). Docked on the right of a big panel; in the sidebar it opens over the sky from the header.
+// then one row per worker: an astronaut in its state colour, the task name and the state. A click on a row takes you to that worker
+// (railGo: its terminal pane as a click on an agent dot, else its workspace, else its bot's chat). Docked on the right of a big panel; in the sidebar it opens over the sky from the header.
 const railEl = $('rail')
 const railBtn = $('rail-btn')
 const ROW_STATE = { working: 'working', 'needs-you': 'needs you', done: 'done' }
@@ -1980,9 +2133,34 @@ function showRail() {
   railEl.classList.toggle('over', !S.docked)
   railEl.style.width = S.docked ? S.railW + 'px' : Math.min(380, Math.max(240, S.w - 24)) + 'px'
 }
+// A row's second line: its beads, the current step's words (soft green "all done" for a small win, "✓ N done" once it folds) and "3
+// done · 4 to go"; with no list, "no to-do list" and no beads at all.
+function todoLine(v) {
+  const span = (cls, text) => {
+    const e = document.createElement('span')
+    e.className = cls
+    if (text !== undefined) e.textContent = text
+    return e
+  }
+  const line = span('todo-line')
+  if (!v) {
+    line.appendChild(span('todo-none', 'no to-do list'))
+    return line
+  }
+  const beads = span('beads')
+  for (const x of v.beads) beads.appendChild(span('bead ' + x.state + (x.added ? ' added' : '')))
+  line.appendChild(beads)
+  if (v.more) line.appendChild(span('more', '+' + v.more))
+  line.appendChild(span('step', v.finished ? (v.win ? 'all done' : '✓ ' + v.done + ' done') : v.now || 'next: ' + (v.items.find((x) => x.state === 'todo') || { text: '' }).text))
+  if (!v.finished) line.appendChild(span('count', v.done + ' done · ' + v.left + ' to go'))
+  return line
+}
 function renderRail() {
   const cs = S.rail || []
   S.railRows = new Map()
+  const now = Date.now()
+  let fold = null
+  for (const st of S.stars || []) if (fold === null || st.foldAt < fold) fold = st.foldAt
   showRail()
   const bots = new Set(cs.flatMap((c) => c.bots))
   const out = OrbitRail.workersOut(cs)
@@ -1994,9 +2172,9 @@ function renderRail() {
     p.className = 'rail-empty'
     p.textContent = 'No workers out. When a bot starts one, it shows here.'
     list.appendChild(p)
-    return
+    return foldWinsAt(fold)
   }
-  const L = OrbitRail.layout(cs)
+  const L = OrbitRail.layout(cs, { large: app.dataset.labels === 'large' })
   const inner = document.createElement('div')
   inner.className = 'rail-in'
   inner.style.height = L.h + 'px'
@@ -2026,15 +2204,17 @@ function renderRail() {
     if (home.length && away.length) part(' · ')
     if (away.length) part('from ' + away.join(', '))
     part(c.since ? ' · working ' + fmtClock(c.since) : ' · done')
+    if (c.offSky) part(' · not in the sky', 'off') // its project is hidden in Orca's sidebar or unchecked here (rail.js cards)
     card.appendChild(from)
     c.workers.forEach((w, i) => {
       const row = document.createElement('button')
       row.type = 'button'
-      row.className = 'rail-row ' + w.state
+      const stuck = w.quiet !== undefined
+      row.className = 'rail-row ' + w.state + (stuck ? ' stuck' : '')
       row.style.top = at.rows[i].y - at.y + 'px'
       row.dataset.card = c.planet
       row.dataset.id = w.id
-      row.title = w.label + ' · from ' + w.bot
+      row.title = w.label + ' · from ' + w.bot + ' · click: ' + RAIL_GO[railGo(w)](w)
       row.appendChild(astroIcon(w))
       const task = document.createElement('span')
       task.className = 'task'
@@ -2042,31 +2222,62 @@ function renderRail() {
       row.appendChild(task)
       const st = document.createElement('span')
       st.className = 'state'
-      st.textContent = ROW_STATE[w.state] || w.state
+      st.textContent = stuck ? 'no progress ' + fmtSpan(w.quiet) : ROW_STATE[w.state] || w.state
       row.appendChild(st)
+      const v = OrbitRail.todoView(w.todo, now)
+      row.appendChild(todoLine(v))
+      if (v && v.win) row.className += ' win'
+      if (v && v.foldAt && (fold === null || v.foldAt < fold)) fold = v.foldAt
       row.addEventListener('click', () => focusWorker(w))
+      // its card (to-do beads): the whole list one hover away, beside the rail
+      row.addEventListener('mouseenter', (ev) => {
+        if (S.pinnedId) return
+        if (ev && Number.isFinite(ev.clientX)) S.pointer = { x: ev.clientX, y: ev.clientY }
+        S.rowCard = w.id
+        showCard({ kind: 'worker', w, row }, false)
+      })
+      row.addEventListener('mouseleave', () => {
+        if (S.rowCard !== w.id) return
+        S.rowCard = null
+        if (!S.pinnedId) hideCard()
+      })
       card.appendChild(row)
       S.railRows.set(w.id, row)
     })
     inner.appendChild(card)
   })
+  foldWinsAt(fold)
 }
-// A worker with no terminal mostly runs as a chat (Orca lists no terminal for a chat worker), so there is no pane to focus: the click shows
-// its workspace instead (orbit.reveal, workspace.open), where its chat tab is.
+// A small win folds on its own after 10 minutes, with no new snapshot: the rail and the stars are drawn again then.
+function foldWinsAt(at) {
+  if (S.foldTimer) clearTimeout(S.foldTimer)
+  S.foldTimer = null
+  if (at === null) return
+  S.foldTimer = setTimeout(() => {
+    S.foldTimer = null
+    S.stars = OrbitRail.winStars(S.winLists || [], Date.now())
+    renderRail()
+    kick()
+  }, Math.max(0, at - Date.now()) + 50)
+}
+// Where a click on a rail row goes: the worker's terminal pane; with none (a chat worker: Orca lists no terminal for it) its workspace,
+// where its chat tab is (orbit.reveal, workspace.open); with no workspace either, or one Orca does not show, its bot's chat
+// (orbit.bot.open). The row's hint (its title) says which before the click.
+const railGo = (w) => (w.terminalId ? 'pane' : w.workspaceId ? 'workspace' : 'chat')
+const RAIL_GO = {
+  pane: () => 'focus its terminal pane',
+  workspace: () => 'show its workspace, where its chat tab is',
+  chat: (w) => 'open ' + w.bot + "'s chat"
+}
 async function focusWorker(w) {
   const note = $('rail-note')
   if (!w.terminalId) {
-    if (!w.workspaceId) {
-      note.textContent = w.label + ' has no terminal and Orbit does not know its workspace: open it from its bot\'s chat.'
-      return
-    }
+    if (!w.workspaceId) return openWorkerBot(w)
     try {
       const r = await orca.plugin.request('orbit.reveal', { workspaceId: w.workspaceId })
-      note.textContent = r && r.opened ? w.label + ' runs as a chat, not a terminal: showed its workspace, where its chat tab is.' : (r && r.message) || w.label + ' runs as a chat, not a terminal, and Orca did not show its workspace: open it from its bot\'s chat.'
-    } catch (e) {
-      note.textContent = 'Could not show its workspace: ' + (e.code || e.message)
-    }
-    return
+      if (r && r.opened) return void (note.textContent = w.label + ' runs as a chat, not a terminal: showed its workspace, where its chat tab is.')
+    } catch {}
+    return openWorkerBot(w)
   }
   try {
     const r = await orca.plugin.request('orbit.focus', { terminalId: w.terminalId })
@@ -2075,17 +2286,122 @@ async function focusWorker(w) {
     note.textContent = 'Could not focus the pane: ' + (e.code || e.message)
   }
 }
+async function openWorkerBot(w) {
+  const note = $('rail-note')
+  try {
+    const r = await orca.plugin.request('orbit.bot.open', { id: w.botId })
+    note.textContent = r && r.ok ? w.label + ' has no terminal pane or workspace to show: opened ' + w.bot + "'s chat." : (r && r.message) || 'Could not open ' + w.bot + "'s chat."
+  } catch (e) {
+    note.textContent = 'Could not open ' + w.bot + "'s chat: " + (e.code || e.message)
+  }
+}
 railBtn.addEventListener('click', () => {
   S.railOpen = !S.railOpen
   showRail()
 })
+
+// ---------------------------------------------------------------- since you left (the away card; away.js, src/away.ts)
+// The panel tells the worker it is visible (orbit.seen) when it loads, when it is shown again and every SEEN_MS while shown. After 15 min
+// or more with no word from it the worker answers with the card: "While you were away · 2h 14m" on top of the rail, one line per kind of
+// change; a click on a line shows only those bots and workers in the sky (again, or Esc, for everyone). × or a minute folds it to one line
+// ("Since 9:41 · 3 done · 1 failed · 2 new waits") until the next absence; a click on that line opens it again. Red only on failed.
+const awayEl = $('away')
+const SEEN_MS = 30 * 1000
+const AWAY_OPEN_MS = 60 * 1000
+async function seen(extra) {
+  if (document.hidden) return
+  try {
+    const r = await orca.plugin.request('orbit.seen', extra || {})
+    if (r && 'away' in r) setAway(r.away)
+  } catch (e) {
+    // an older worker (or the AIOS port) has no orbit.seen: no card
+  }
+}
+function setAway(card) {
+  const fresh = !!card && (!S.away || S.away.to !== card.to)
+  S.away = card || null
+  if (fresh) {
+    S.awayOpen = !card.folded
+    if (S.awayOpen) setTimeout(() => foldAway(), AWAY_OPEN_MS)
+  }
+  if (!card) S.onlyAway = null
+  renderAway()
+}
+function foldAway() {
+  if (!S.away || !S.awayOpen) return
+  S.awayOpen = false
+  seen({ fold: true })
+  renderAway()
+}
+function filterAway(line) {
+  const same = S.onlyAway && S.onlyAway.kind === line.kind
+  S.onlyKind = null
+  S.onlyAway = same ? null : { kind: line.kind, keys: new Set([...line.filters, ...line.keys]) }
+  if (S.raw) apply(S.raw)
+}
+function renderAway() {
+  const card = S.away
+  awayEl.hidden = !card
+  if (!card) {
+    railEl.style.paddingTop = ''
+    return
+  }
+  const stuck = S.raw ? OrbitRail.stuckBots(S.raw.bots, Date.now(), stuckAfterMs(S.raw)) : []
+  const lines = OrbitAway.withStuck(card, stuck)
+  const kids = []
+  if (S.awayOpen) {
+    const head = el('div', 'away-head')
+    el('span', 'away-title', 'While you were away · ' + OrbitAway.span(card.to - card.from), head)
+    kids.push(head)
+    const x = el('button', 'away-x', '×')
+    x.type = 'button'
+    x.setAttribute('aria-label', 'Fold to one line')
+    x.addEventListener('click', () => foldAway())
+    kids.push(x)
+    for (const l of lines) {
+      const b = el('button', 'away-line ' + l.kind + (S.onlyAway && S.onlyAway.kind === l.kind ? ' on' : ''))
+      b.type = 'button'
+      el('b', '', String(l.n), b)
+      el('span', 'what', OrbitAway.what(l), b)
+      el('span', 'names', l.labels.join(', '), b)
+      b.title = l.labels.join('\n')
+      b.addEventListener('click', () => filterAway(l))
+      kids.push(b)
+    }
+    kids.push(el('div', 'away-hint', S.onlyAway ? 'click the line again (or Esc) to show everyone' : 'click a line to show only those in the sky'))
+  } else {
+    const f = el('button', 'away-fold')
+    f.type = 'button'
+    f.title = 'While you were away · ' + OrbitAway.span(card.to - card.from) + ': click to open'
+    OrbitAway.foldParts(lines, card.from).forEach((p, i) => {
+      if (i) el('span', 'sep', ' · ', f)
+      el('span', typeof p === 'string' ? 'since' : 'part ' + p.kind, typeof p === 'string' ? p : p.text, f)
+    })
+    el('span', 'chev', ' ›', f)
+    f.addEventListener('click', () => {
+      S.awayOpen = true
+      renderAway()
+    })
+    kids.push(f)
+  }
+  awayEl.replaceChildren(...kids)
+  awayEl.classList.toggle('folded', !S.awayOpen)
+  // on top of the rail: as wide as the rail, and the rail's own head moves down under it
+  const w = S.docked ? S.railW : Math.min(380, Math.max(240, S.w - 24))
+  awayEl.style.width = w - 28 + 'px'
+  awayEl.classList.toggle('over', !S.docked)
+  railEl.style.paddingTop = 14 + awayEl.offsetHeight + 12 + 'px'
+}
+if (document.addEventListener) document.addEventListener('visibilitychange', () => seen())
+setInterval(() => seen(), SEEN_MS)
+seen()
 
 // ---------------------------------------------------------------- data
 
 function announce(snap) {
   const planets = snap.planets.length // every planet drawn, busy or idle
   // D21: the count is the dots on screen (one per agent) plus the sun's agent when it runs, never a second source
-  // A bot's worker is no agent dot (since 1.1): it is counted as a worker out, and named in the rail.
+  // A bot's worker is no agent dot (concept 3): it is counted as a worker out, and named in the rail.
   const agents = S.bodies.filter((b) => b.kind === 'moonlet').length + (snap.sunAgent ? 1 : 0)
   const out = OrbitRail.workersOut(S.rail || [])
   const st = $('status')
@@ -2100,12 +2416,124 @@ function announce(snap) {
 // ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3; panel/decide.js draws it)
 // Closed: a slim amber edge tab on the left of the sky with the count, no glow and no pulse. D or a click toggles it. Open: about 30% of
 // the sky wide on a big panel, never under DECIDE_MIN_W (the sidebar keeps a 40 px strip of sky), as tall as its content.
-const decideUi = { expanded: new Set(), busy: null, msg: {} }
+const decideUi = { expanded: new Set(), busy: null, msg: {}, pending: new Map(), flying: new Set(), handed: new Map(), focus: null, win: null, still: false }
 const DECIDE_MIN_W = 320 // 30% of a 1110 px panel's sky is too narrow for a card's buttons
+// Undo over ask (docs/DESIGN.md): a pick waits out a grace window before it goes, so it can be taken back. A handoff cannot be recalled
+// once Orca delivers it, so the window is the undo. It is not a draft: closing the drawer leaves the timer running, and closing the panel
+// (pagehide) sends every pick still in its window at once.
+const DECIDE_GRACE_MS = 6000
+const pendKey = (key, qi) => key + '|' + qi
+// Sends go one at a time through the existing path (the worker reads the item again and sends once).
+let decideChain = Promise.resolve()
+function sendDecide(key, qi, label) {
+  const pk = pendKey(key, qi)
+  decideUi.flying.add(pk) // queued or in flight: still answered, until the worker says it was not sent
+  decideChain = decideChain.then(async () => {
+    decideUi.busy = key
+    decideUi.msg[key] = 'Reading the item again…'
+    renderDecide()
+    try {
+      const r = await orca.plugin.request('orbit.decide.choose', { key, qi, label })
+      decideUi.msg[key] = (r && r.message) || ''
+      if (r && r.sent) decideUi.handed.set(pendKey(key, qi), r.sent) // shown as handed before the next snapshot says so
+    } catch (e) {
+      decideUi.msg[key] = 'Nothing was sent: ' + (e.message || e.code || 'the worker did not answer') + '.'
+    }
+    decideUi.flying.delete(pk)
+    decideUi.busy = null
+    renderDecide()
+  })
+  return decideChain
+}
+// The window is over (or the panel is going): the pick goes out, unless it was undone.
+function fireDecide(pk) {
+  const p = decideUi.pending.get(pk)
+  if (!p) return
+  decideUi.pending.delete(pk)
+  clearTimeout(p.timer)
+  sendDecide(p.key, p.qi, p.label)
+}
+function pickDecide(it, qi, label) {
+  const pk = pendKey(it.key, qi)
+  if (!S.snap || !S.snap.decide || S.snap.decide.readOnly || decideUi.pending.has(pk) || (it.sent && it.sent[String(qi)])) return
+  const timer = setTimeout(() => fireDecide(pk), DECIDE_GRACE_MS)
+  decideUi.pending.set(pk, { key: it.key, qi, label, bot: it.bot, timer })
+  decideUi.msg[it.key] = ''
+  if (S.decideRound) S.decideRound.decided.set(it.key, Date.now())
+  renderDecide()
+}
+function undoDecide(it, qi) {
+  const pk = pendKey(it.key, qi)
+  const p = decideUi.pending.get(pk)
+  if (!p) return
+  decideUi.pending.delete(pk)
+  clearTimeout(p.timer)
+  const R = S.decideRound
+  if (R && !it.questions.some((_, i) => decideUi.pending.has(pendKey(it.key, i)) || decideUi.handed.has(pendKey(it.key, i)))) R.decided.delete(it.key)
+  renderDecide()
+}
+// ---- a decide round (docs/DESIGN.md: round, stay where you are, small win, fold): the drawer opens on the oldest open wait; 1, 2, 3…
+// pick an option of its first open question (the same undo window as a click), → or Enter the next wait, ← the one before, Esc closes.
+// No key opens a chat, focuses a terminal or moves Orca's focus. When nothing in the drawer is left open the round ends with one quiet
+// line, "3 decided in 1m 40s", that folds after DECIDE_WIN_MS; under still sky it does not rise.
+const DECIDE_WIN_MS = 8000
+const chosen = (it, qi) => !!((it.sent && it.sent[String(qi)]) || [decideUi.pending, decideUi.flying, decideUi.handed].some((m) => m.has(pendKey(it.key, qi))))
+const firstOpenQi = (it) => it.questions.findIndex((_, qi) => !chosen(it, qi))
+const decideList = () => OrbitDecide.oldestFirst(decideItems())
+const decideFocused = () => decideList().find((it) => it.key === decideUi.focus) || null
+function decideMove(d) {
+  const list = decideList()
+  const i = list.findIndex((it) => it.key === decideUi.focus)
+  const next = list[Math.max(0, Math.min(list.length - 1, i + d))]
+  if (next) decideUi.focus = next.key
+  renderDecide()
+}
+function decidePickKey(n) {
+  const it = decideFocused()
+  const qi = it ? firstOpenQi(it) : -1
+  const label = qi >= 0 ? it.questions[qi].options[n - 1] : undefined
+  if (label !== undefined) pickDecide(it, qi, label)
+}
+const span = (ms) => {
+  const t = Math.max(0, Math.round(ms / 1000))
+  const m = Math.floor(t / 60)
+  return m ? m + 'm' + (t % 60 ? ' ' + (t % 60) + 's' : '') : t + 's'
+}
+// The small win, or null. Shown once all is answered; an undo takes it back; once folded the round is over.
+function roundWin(items) {
+  const R = S.decideRound
+  if (!R || R.done || !R.decided.size) return null
+  if (!items.every((it) => firstOpenQi(it) < 0)) {
+    clearTimeout(R.foldTimer)
+    R.foldTimer = null
+    return null
+  }
+  if (!R.foldTimer) R.foldTimer = setTimeout(() => ((R.done = true), (R.foldTimer = null), renderDecide()), DECIDE_WIN_MS)
+  return R.decided.size + ' decided in ' + span(Math.max(...R.decided.values()) - R.start)
+}
+// the round's keys, while the drawer is open (orbit.js's one keydown listener calls this first); true when the key was ours
+function decideKey(e) {
+  if (!S.decideOpen || (S.snap && S.snap.decide && S.snap.decide.readOnly)) return false
+  if (/^[1-9]$/.test(e.key)) return decidePickKey(Number(e.key)), true
+  if (e.key === 'ArrowRight' || (e.key === 'Enter' && !(e.target && e.target.tagName === 'BUTTON'))) return decideMove(1), true
+  if (e.key === 'ArrowLeft') return decideMove(-1), true
+  return false
+}
+addEventListener('pagehide', () => [...decideUi.pending.keys()].forEach(fireDecide))
 const decideItems = () => (S.snap && S.snap.decide && S.snap.decide.on !== false && S.snap.decide.items) || []
 function toggleDecide(open) {
   const want = open === undefined ? !S.decideOpen : !!open
+  const was = !!S.decideOpen
   S.decideOpen = want && decideItems().length > 0
+  if (S.decideOpen && !was) {
+    // a new round: on the oldest open wait (renderDecide picks it)
+    S.decideRound = { start: Date.now(), decided: new Map(), done: false, foldTimer: null }
+    decideUi.focus = null
+  }
+  if (!S.decideOpen && S.decideRound) {
+    clearTimeout(S.decideRound.foldTimer)
+    S.decideRound = null
+  }
   renderDecide()
 }
 function renderDecide() {
@@ -2120,6 +2548,13 @@ function renderDecide() {
   if (!S.decideOpen) return
   const live = new Set(items.map((i) => i.key))
   for (const k of [...decideUi.expanded]) if (!live.has(k)) decideUi.expanded.delete(k)
+  for (const k of [...decideUi.handed.keys()]) if (!live.has(k.slice(0, k.lastIndexOf('|')))) decideUi.handed.delete(k)
+  if (!live.has(decideUi.focus)) {
+    const list = OrbitDecide.oldestFirst(items)
+    decideUi.focus = (list.find((it) => firstOpenQi(it) >= 0) || list[0]).key
+  }
+  decideUi.win = roundWin(items)
+  decideUi.still = !!S.reduced
   const sky = S.docked ? S.sw : S.w
   const room = Math.max(0, sky - 40) // a strip of sky always shows beside the drawer
   box.style.width = Math.round(S.w >= OrbitRail.RAIL_MIN || S.docked ? Math.min(room, Math.max(DECIDE_MIN_W, sky * 0.3)) : room) + 'px'
@@ -2129,32 +2564,36 @@ function renderDecide() {
       decideUi.expanded.add(it.key)
       renderDecide()
     },
-    choose: async (it, qi, label) => {
-      if (S.snap.decide.readOnly || decideUi.busy) return
-      decideUi.busy = it.key
-      decideUi.msg[it.key] = 'Reading the item again…'
-      renderDecide()
-      try {
-        const r = await orca.plugin.request('orbit.decide.choose', { key: it.key, qi, label })
-        decideUi.msg[it.key] = (r && r.message) || ''
-      } catch (e) {
-        decideUi.msg[it.key] = 'Nothing was sent: ' + (e.message || e.code || 'the worker did not answer') + '.'
-      }
-      decideUi.busy = null
-      renderDecide()
-    },
-    // the only control in the drawer that navigates: the same call as a click on the bot in the sky
-    open: async (it) => {
-      if (S.snap.decide.readOnly) return
-      try {
-        const r = await orca.plugin.request('orbit.bot.open', { id: it.botId })
-        decideUi.msg[it.key] = r && r.ok ? '' : (r && r.message) || 'Could not open its chat.'
-      } catch (e) {
-        decideUi.msg[it.key] = 'Could not open its chat: ' + (e.message || e.code || 'the worker did not answer') + '.'
-      }
-      renderDecide()
-    }
+    choose: (it, qi, label) => pickDecide(it, qi, label),
+    undo: (it, qi) => undoDecide(it, qi),
+    open: (it) => openDecideChat(it)
   }, Date.now())
+}
+// The item a bot that needs you waits on: its oldest wait in the drawer with a question still open (else its oldest), or null. A bot
+// that does not need you has none here, so a click on it opens its chat as before.
+function botWait(x) {
+  if (!x || x.state !== 'needs-you') return null
+  const mine = OrbitDecide.oldestFirst(decideItems().filter((it) => it.botId === x.id))
+  return mine.find((it) => firstOpenQi(it) >= 0) || mine[0] || null
+}
+// A click on a bot that needs you: the drawer opens on its item, as a full card and the focus of the round; nothing navigates.
+function openDecideAt(it) {
+  toggleDecide(true)
+  if (!S.decideOpen) return
+  decideUi.focus = it.key
+  hideCard()
+  renderDecide()
+}
+// the only control in the drawer that navigates ("Open chat ↗", never a key): the same call as a click on the bot in the sky
+async function openDecideChat(it) {
+  if (!it || S.snap.decide.readOnly) return
+  try {
+    const r = await orca.plugin.request('orbit.bot.open', { id: it.botId })
+    decideUi.msg[it.key] = r && r.ok ? '' : (r && r.message) || 'Could not open its chat.'
+  } catch (e) {
+    decideUi.msg[it.key] = 'Could not open its chat: ' + (e.message || e.code || 'the worker did not answer') + '.'
+  }
+  renderDecide()
 }
 $('decide-tab').addEventListener('click', () => toggleDecide(true))
 // A pointer press anywhere outside the open drawer (and its edge tab) closes it. That press's click is swallowed in the capture phase,
@@ -2179,9 +2618,14 @@ addEventListener('click', (ev) => {
 // ---------------------------------------------------------------- the scoreboard (Orbit 1.3; panel/score.js counts)
 // One quiet line, right-aligned in the header: counts in grey, only the dots coloured. Hover a count to list who; click it to show only
 // them in the sky (click again, or Esc, to show everyone). A red phrase shows only when a data source stops answering (snapshot.sources).
-const SCORE_KINDS = ['working', 'waiting', 'failing']
+const SCORE_KINDS = ['working', 'waiting', 'failing', 'stuck']
 function renderScore(raw) {
   S.who = OrbitScore.who(raw)
+  // stuck workers (the slack cable): "N stuck" in amber, only above 0; a click shows only their bots
+  const stuck = OrbitRail.stuckBots(raw.bots, Date.now(), stuckAfterMs(raw))
+  S.stuckKey = JSON.stringify(stuck.map((w) => w.id))
+  S.who.stuck = stuck.map((w) => ({ key: 'bot:' + w.bot, label: w.label + ' · ' + w.name + ' · ' + fmtSpan(w.quiet) }))
+  $('score-stuck').hidden = S.who.stuck.length === 0
   for (const k of SCORE_KINDS) {
     const b = $('score-' + k)
     const n = S.who[k].length
@@ -2191,15 +2635,42 @@ function renderScore(raw) {
     b.setAttribute('aria-pressed', S.onlyKind === k ? 'true' : 'false')
     b.title = n ? (S.onlyKind === k ? 'Click to show everyone' : 'Click to show only these in the sky') : 'None ' + k
   }
+  renderCalm(raw)
   const down = raw.sources && raw.sources.down
   $('score-down').hidden = !down
   $('score-down').textContent = down || ''
 }
+// "Nothing needs you" (docs/DESIGN.md, next idea 2): once nothing has waited for 10 min the plain words, with how long, take the place of
+// "0 waiting"; grey, no dot, nothing to click. Dusk: after about 90 min of deciding a faint warm horizon comes in; a 30 min break folds it.
+// From the waiting count alone (OrbitScore.calm); CALM_TICK_MS keeps the minutes current with no new snapshot.
+const CALM_TICK_MS = 30 * 1000
+function renderCalm(raw) {
+  const now = Date.now()
+  // an item in the decide drawer needs the person too, even when its bot no longer shows as waiting
+  const items = (raw.decide && raw.decide.items && raw.decide.items.length) || 0
+  S.calm = OrbitScore.calm(S.calm, OrbitScore.who(raw).waiting.length + items, now)
+  const v = OrbitScore.calmView(S.calm, now)
+  const c = $('score-calm')
+  c.hidden = v.quiet == null
+  c.textContent = v.quiet == null ? '' : 'Nothing needs you · ' + fmtSpan(v.quiet)
+  $('score-waiting').hidden = v.quiet != null
+  renderDusk(raw, v.dusk)
+}
+function renderDusk(raw, dusk) {
+  const on = !(raw.settings && raw.settings.dusk === false) && dusk > 0
+  const d = $('dusk')
+  d.hidden = !on
+  d.style.opacity = on ? String(Math.round(dusk * 100) / 100) : '0'
+}
+;(function calmTick() {
+  if (S.raw) renderCalm(S.raw)
+  setTimeout(calmTick, CALM_TICK_MS)
+})()
 function showScoreList(kind) {
   const list = $('score-list')
   const rows = (S.who && S.who[kind]) || []
   if (!rows.length) return hideScoreList()
-  const kids = [el('div', 'score-list-head', kind === 'waiting' ? 'Waiting on you' : kind === 'failing' ? 'Failed' : 'Working')]
+  const kids = [el('div', 'score-list-head', kind === 'waiting' ? 'Waiting on you' : kind === 'failing' ? 'Failed' : kind === 'stuck' ? 'No progress for ' + Math.round(stuckAfterMs(S.raw) / 60000) + ' min or more' : 'Working')]
   for (const r of rows.slice(0, 12)) kids.push(el('div', 'score-list-row', r.label))
   if (rows.length > 12) kids.push(el('div', 'score-list-more', '+' + (rows.length - 12) + ' more'))
   kids.push(el('div', 'score-list-hint', S.onlyKind === kind ? 'click: show everyone' : 'click: show only these in the sky'))
@@ -2211,6 +2682,7 @@ function hideScoreList() {
 }
 function filterSky(kind) {
   S.onlyKind = S.onlyKind === kind || !kind ? null : kind
+  S.onlyAway = null
   if (S.raw) apply(S.raw)
 }
 for (const k of SCORE_KINDS) {
@@ -2226,11 +2698,20 @@ for (const k of SCORE_KINDS) {
   })
 }
 
+// A worker goes quiet with no new snapshot: look again every STUCK_TICK_MS; redraw when who is stuck changed, or to bring the minutes up to
+// date while someone is.
+setInterval(() => {
+  if (!S.raw) return
+  const ids = OrbitRail.stuckBots(S.raw.bots, Date.now(), stuckAfterMs(S.raw)).map((w) => w.id)
+  if (ids.length || JSON.stringify(ids) !== S.stuckKey) apply(S.raw)
+}, STUCK_TICK_MS)
 function apply(raw) {
   S.raw = raw
   renderScore(raw)
   if (S.onlyKind && !S.who[S.onlyKind].length) S.onlyKind = null // nobody left to show: everyone again
-  const snap = S.onlyKind ? OrbitScore.only(raw, new Set(S.who[S.onlyKind].map((r) => r.key))) : raw
+  // a scoreboard count or an away-card line (S.onlyAway) shows only its own in the sky
+  const keys = S.onlyAway ? S.onlyAway.keys : S.onlyKind ? new Set(S.who[S.onlyKind].map((r) => r.key)) : null
+  const snap = keys ? OrbitScore.only(raw, keys) : raw
   const hoverId = S.hoverId
   const pinned = S.pinnedId
   S.snap = snap
@@ -2239,11 +2720,13 @@ function apply(raw) {
   if (!S.w) resize()
   const view = snap.settings || {}
   if (!S.tiltDragging) S.tilt = OrbitTilt.radOf(view.tilt) // missing (an older worker) = top-down
-  S.railOn = view.bots === true
+  S.railOn = view.bots === true && Array.isArray(raw.bots) && raw.bots.length > 0 // no bots (no orca CLI, or none made yet): no empty rail
   refit() // the view angle and the bot ring both change how the sky fits
   setScenery(view.scenery !== false) // missing = on
+  setLabelSize(view.labelSize)
   layout(snap)
   renderRail()
+  renderAway()
   // positions need a first pass before anything draws, otherwise bodies flash at 0,0
   place(0)
   S.hoverId = S.byId.has(hoverId) ? hoverId : null
@@ -2266,11 +2749,49 @@ function setScenery(on) {
   kick()
 }
 
+// The "Label size" setting: the sky's label fonts (LABEL_SIZES), and a mark on the app (data-labels) that orbit.css sizes the hover card
+// and the rail's rows by. Missing or unknown = default.
+function setLabelSize(k) {
+  const key = LABEL_SIZES[k] ? k : 'default'
+  const f = LABEL_SIZES[key]
+  if (FONT_PLANET === f.planet && FONT_SUN === f.sun && FONT_BOT === f.bot && app.dataset.labels === key) return
+  FONT_PLANET = f.planet
+  FONT_SUN = f.sun
+  FONT_BOT = f.bot
+  app.dataset.labels = key
+  if (S.pinnedId || S.hoverId) placeCard()
+  kick()
+}
+
+// The Still sky switch saves the motion setting; the sky stills at once, without waiting for the worker's orbit.motion post.
+async function setMotion(motion) {
+  try {
+    const r = await orca.plugin.request('orbit.motion.set', { motion })
+    S.motion = r && typeof r.motion === 'string' ? r.motion : motion
+    setReduced()
+    setMsg('')
+  } catch (e) {
+    setMsg('Could not save: ' + (e.code || e.message), true)
+    setReduced() // puts the switch back as it was
+  }
+}
+// Under the switch: why the sky is still with the switch off (the system asks), or that it moves against the system's ask ("full").
+function stillNote() {
+  const mq = matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (S.motion === 'auto' && mq) return 'Your system asks for reduced motion, so the sky is still with this off too.'
+  if (S.motion === 'full' && mq) return 'Full motion is set (orbit.motion.set), so the sky moves although your system asks for reduced motion.'
+  return ''
+}
+
 function setReduced() {
   const mq = matchMedia('(prefers-reduced-motion: reduce)').matches
   S.reduced = S.motion === 'reduced' || (S.motion === 'auto' && mq)
   app.classList.toggle('reduced', S.reduced)
   kick()
+  if (SET.still) {
+    SET.still.checked = S.motion === 'reduced'
+    SET.stillNote.textContent = stillNote() // the system's ask can change while the panel is open
+  }
 }
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', setReduced)
 
@@ -2318,7 +2839,6 @@ async function resync() {
   orca.plugin.on('orbit.motion', (m) => {
     S.motion = m.motion
     setReduced()
-    if (SET.motion) SET.motion.value = S.motion
   })
   try {
     S.motion = (await orca.plugin.request('orbit.motion.get', {})).motion
