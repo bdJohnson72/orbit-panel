@@ -41,6 +41,19 @@ A round: `decideKey` in `panel/orbit.js` takes 1-9, → / Enter and ← only whi
 - **Orca comes from its own GitHub release**: the `.deb`, checked against a sha256 in the workflow and unpacked, not installed. The smaller server tarball has the CLI but not the plugin test kit or typings. To move to a newer Orca, change `ORCA_VERSION` and `ORCA_SHA256` together; `gh api repos/stablyai/orca/releases/tags/v<version> --jq '.assets[] | select(.name | endswith("_amd64.deb")) | .digest'` prints the hash.
 - **Not in CI**: the headless Chrome script (`dev/headless-shot.ts`), and anything that needs a running Orca app. CI also runs on Linux only.
 
+### No private email address in the public repo
+
+`.github/email-guard.py` fails when a commit author, committer or tagger is not a GitHub noreply address, or when an address outside its short allow list is in a file, a file name, or a commit or tag message. It reads the whole history and every tag, and prints where an address is, never the address. `.github/workflows/email-guard.yml` runs it on every push, pull request and tag, after `.github/email-guard-test.sh` has shown that it still refuses planted ones.
+
+CI only sees a leak once it is public, so the same script is also a pre-push hook. Git does not clone hooks: **run this once in each fresh clone of the public repo**, and again when the script changes:
+
+```sh
+python3 .github/email-guard.py --install
+git config user.email '<id>+<login>@users.noreply.github.com'   # yours is at github.com/settings/emails
+```
+
+A contributor's commit with their own address fails too; ask them to use their noreply one. In a private source repo whose old commits carry an address, the full check fails by design: it is meant for what goes public.
+
 ## Release: the tracked tree is the public build
 
 There is one Orbit repo and no strip step. Every file in git HEAD is what `orca plugin install` and `orca plugin release-entry .` hash and ship, so nothing personal or optional-but-intrusive may be tracked here. A release is: run the checks, commit, push, and print the catalog entry.
