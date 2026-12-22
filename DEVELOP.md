@@ -32,6 +32,15 @@ Undo over ask: a pick waits `DECIDE_GRACE_MS` (6000, `panel/orbit.js`) before `o
 
 A round: `decideKey` in `panel/orbit.js` takes 1-9, → / Enter and ← only while the drawer is open (Enter on a focused button stays the button's). The small win folds after `DECIDE_WIN_MS` (8000). `test/decide-round.test.ts`; its bad control is a key (Enter) that also opens the focused bot's chat. Headless shots: `decide-undo-1110`, `decide-round-1110` and `decide-win-1110` (prefix `decide-`).
 
+## CI
+
+`.github/workflows/ci.yml` runs `dev/ci.sh` on every branch push and pull request, on Ubuntu, with a read-only token, no secrets and actions pinned to commit SHAs. `dev/ci.sh` runs `orca plugin validate`, `tsc`, `orca plugin test` and `orca plugin check`, and needs `orca`, node 22.6 or newer and a global `typescript`.
+
+- **A skip fails CI**, because a skipped test leaves the suite green. One skip is allowed: the suite's tsc test skips on a fresh machine (`npx --no-install` looks only in npx's cache under HOME), and the script has run `tsc` itself by then.
+- **The personal-words check** needs `test/personal-words.local.txt`, which is untracked. Without it the generic rules still run and the script prints `SKIPPED: the personal-words check`; so run it on the machine that has the list before a release.
+- **Orca comes from its own GitHub release**: the `.deb`, checked against a sha256 in the workflow and unpacked, not installed. The smaller server tarball has the CLI but not the plugin test kit or typings. To move to a newer Orca, change `ORCA_VERSION` and `ORCA_SHA256` together; `gh api repos/stablyai/orca/releases/tags/v<version> --jq '.assets[] | select(.name | endswith("_amd64.deb")) | .digest'` prints the hash.
+- **Not in CI**: the headless Chrome script (`dev/headless-shot.ts`), and anything that needs a running Orca app. CI also runs on Linux only.
+
 ## Release: the tracked tree is the public build
 
 There is one Orbit repo and no strip step. Every file in git HEAD is what `orca plugin install` and `orca plugin release-entry .` hash and ship, so nothing personal or optional-but-intrusive may be tracked here. A release is: run the checks, commit, push, and print the catalog entry.

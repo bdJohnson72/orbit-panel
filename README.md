@@ -162,6 +162,8 @@ orca plugin dev load .            # needs --approve <fingerprint> the first time
 orca plugin shot local.orbit-panel --panel orbit --width 360
 ```
 
+Every push and pull request runs `dev/ci.sh` on GitHub (`.github/workflows/ci.yml`): `orca plugin validate`, `test` and `check` and the type check, with Orca's own Linux release. Run the same file before you push. Three checks stay on a developer's machine: the scan for the author's personal words (the list is private, so CI says it skipped that one and runs the generic rules), the headless Chrome script in `dev/`, and anything inside a running Orca (`orca plugin dev load`, `orca plugin shot`).
+
 See [DEVELOP.md](DEVELOP.md) for development keys and screenshot requests. Tests cover the pure parts (center and mapping, the settings merge, project filtering, planet look, force field, system planning, the bot mapping and ring planner, the rail and the sky fit), the CLI runner against a fake `orca` executable, a stub-driven run of the real worker (every handler the panel calls), and a scan that fails if terminal typing or `terminal:send` comes back (`test/public-build.test.ts`), a scan that fails if a file names its author's own setup or a test fixture carries real text (a dollar amount, a PR number or a home-relative path).
 
 ## Credits
