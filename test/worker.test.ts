@@ -2,7 +2,7 @@
 // names something that is not declared (a removed constant, a renamed field) only fails when Orca runs that line, and then the panel is
 // empty. Every handler the panel calls is invoked here, so an undeclared identifier on those paths fails this test.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -34,7 +34,8 @@ const agentsBy: Record<string, any[]> = {
   'w-lab': [{ terminalId: 't-2', title: 'trial', agent: 'claude', state: 'working', stateStartedAt: Date.now(), sessionId: 's-2' }]
 }
 
-const NO_CLI: WorkerDeps = { botBins: ['no-orca'], botExec: async () => ({ code: 'ENOENT', stdout: '' }) }
+const NO_CLI: WorkerDeps = { claudeAccounts: async () => [], // never a real Claude settings file
+  botBins: ['no-orca'], botExec: async () => ({ code: 'ENOENT', stdout: '' }) }
 function boot(initialConfig: Record<string, unknown> = {}, extraAgents: Record<string, any[]> = {}, deps?: WorkerDeps, extraWorkspaces: any[] = []) {
   const store = new Map<string, unknown>([['config', initialConfig]])
   const handlers = new Map<string, Handler>()
@@ -44,7 +45,7 @@ function boot(initialConfig: Record<string, unknown> = {}, extraAgents: Record<s
   const opened: string[] = [] // workspace ids workspace.open was asked for
   const orca: any = {
     log: (m: string) => void logs.push(m),
-    storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, v) },
+    storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, v), delete: async (k: string) => void store.delete(k), keys: async () => [...store.keys()] },
     host: {
       call: async (m: string, p: any) => {
         if (m === 'project.list') return { projects }
@@ -69,7 +70,7 @@ test('default config: nothing in the middle, every visible project is a planet (
   assert.equal(s.sun.mode, 'none')
   assert.equal(s.sunAgent, null)
   assert.deepEqual(s.planets.map((p: any) => p.name).sort(), ['Hub', 'Shop', 'run-d1'])
-  assert.equal(s.needs, 1) // the blocked agent in Shop
+  assert.equal(s.needs.length, 1) // the blocked agent in Shop
   assert.equal(s.projects.length, 3)
 })
 
@@ -89,7 +90,7 @@ test('config.set applies live: the new snapshot is posted at once, an unchecked 
   assert.deepEqual(r.config, { hiddenProjects: ['shop'] })
   const last = o.posts.filter(([n]) => n === 'orbit.snapshot').pop()?.[1]
   assert.deepEqual(last.planets.map((p: any) => p.name).sort(), ['Hub', 'run-d1'])
-  assert.equal(last.needs, 0)
+  assert.equal(last.needs.length, 0)
   assert.equal(last.settings.center, 'none')
   assert.equal(o.store.get('config') && JSON.stringify(o.store.get('config')), '{"hiddenProjects":["shop"]}') // the file is the source of truth
 })
@@ -135,7 +136,7 @@ test('a bot chat with a live agent is never a planet, bots on or off; its agents
     assert.ok(!names.includes('Daily notes'), `bot chat drawn as a planet with ${JSON.stringify(cfg)}: ${names}`)
     assert.ok(!s.planets.some((p: any) => String(p.id).includes('folder:b1')))
     assert.ok(!s.inner.some((m: any) => m.id === 'folder:b1'))
-    assert.equal(s.needs, 1) // only the blocked agent in Shop: the bot chat's waiting agent belongs to a bot the CLI did not list
+    assert.equal(s.needs.length, 1) // only the blocked agent in Shop: the bot chat's waiting agent belongs to a bot the CLI did not list
     assert.equal(o.fetched.includes('folder:b1'), (cfg as any).bots !== false, `fetched ${o.fetched} with ${JSON.stringify(cfg)}`)
     assert.ok(o.fetched.includes('w-shop'))
   }
@@ -149,7 +150,7 @@ test('control: the same live agent in a project-less folder that is not a bot fo
   const o2 = boot({}, { 'w-shop-2': botAgents['folder:b1'] }, undefined, [inShop])
   const s2 = await o2.call('orbit.snapshot', { full: true })
   assert.equal(s2.planets.find((p: any) => p.name === 'Shop').moons.length, 2)
-  assert.equal(s2.needs, 2)
+  assert.equal(s2.needs.length, 2)
 })
 
 test('agents outside any project are not drawn but are counted: a header note, and a blocked one counts in needs (control: none, no note; a bot folder is not counted)', async () => {
@@ -158,7 +159,7 @@ test('agents outside any project are not drawn but are counted: a header note, a
   const s = await o.call('orbit.snapshot', { full: true })
   assert.ok(!s.planets.some((p: any) => p.name === 'Notes')) // planets are projects only
   assert.deepEqual(s.notes, ['1 agent outside any project'])
-  assert.equal(s.needs, 2) // the blocked agent in Shop and the waiting one outside any project
+  assert.equal(s.needs.length, 2) // the blocked agent in Shop and the waiting one outside any project
   const two = boot({}, { 'folder:n1': [...botAgents['folder:b1'], { terminalId: 't-x', title: 'x', agent: 'codex', state: 'working', stateStartedAt: Date.now(), sessionId: 's-x' }] }, undefined, [loose])
   assert.deepEqual((await two.call('orbit.snapshot', { full: true })).notes, ['2 agents outside any project'])
   const faded = boot({}, { 'folder:n1': [{ terminalId: 't-y', title: 'y', agent: 'claude', state: 'done', stateStartedAt: Date.now() - 60 * 60 * 1000, sessionId: 's-y' }] }, undefined, [loose])
@@ -167,7 +168,7 @@ test('agents outside any project are not drawn but are counted: a header note, a
   assert.deepEqual((await boot().call('orbit.snapshot', { full: true })).notes, [])
   const bot = await boot({}, botAgents, undefined, [botWs]).call('orbit.snapshot', { full: true })
   assert.deepEqual(bot.notes, [])
-  assert.equal(bot.needs, 1)
+  assert.equal(bot.needs.length, 1)
 })
 
 test('reload and the other handlers the panel calls run without throwing', async () => {
@@ -219,7 +220,7 @@ function fakeCli(over: Partial<Record<'list' | 'chats' | 'open' | 'items' | 'wor
   }
   return { calls, deps: { botExec: exec, botBins: ['fake-orca'] } as WorkerDeps }
 }
-const waitFor = async (fn: () => boolean, ms = 3000) => {
+const waitFor = async (fn: () => boolean, ms = 30_000) => { // it returns as soon as fn holds; 3 s ran out on a busy Mac
   const end = Date.now() + ms
   while (!fn() && Date.now() < end) await new Promise((r) => setTimeout(r, 25))
   assert.equal(fn(), true, 'condition not reached in time')
@@ -408,8 +409,14 @@ test('switching bots off clears them at once and stops the CLI being asked', asy
 })
 
 // Static check of the same thing for every path, run when a TypeScript compiler is already on this machine (no download).
+// tsconfig.json extends .orca/types/tsconfig.json, which git ignores, so a fresh clone or worktree has none: write it first with the
+// `orca` CLI, as `orca plugin dev load` would. Without that CLI the check is skipped, never failed for a missing setup step.
 test('tsc --noEmit on src is clean (skipped when no tsc is installed)', (t) => {
   const root = fileURLToPath(new URL('..', import.meta.url))
+  if (!existsSync(join(root, '.orca', 'types', 'tsconfig.json'))) {
+    const types = spawnSync('orca', ['plugin', 'types', root], { encoding: 'utf8', cwd: root, timeout: 45_000 })
+    if (types.error || types.status !== 0) return t.skip(`no .orca/types and \`orca plugin types .\` could not write them: ${types.error?.message ?? String(types.stderr).trim()}`)
+  }
   const r = spawnSync('npx', ['--no-install', '-p', 'typescript', 'tsc', '-p', root, '--noEmit'], { encoding: 'utf8', cwd: root, timeout: 45_000 })
   if (r.error || (r.status !== 0 && /not found|could not determine|ENOTCACHED|npx canceled|ERR_/i.test(String(r.stderr) + String(r.stdout)))) return t.skip('no TypeScript compiler available offline (or it took over 45 s)')
   assert.equal(r.status, 0, String(r.stdout) + String(r.stderr))
@@ -462,10 +469,16 @@ test('a bot whose folder has a working agent is working, with the time it starte
 test('a bot waiting on a person is needs-you and counts in needs (control: the same agent done is idle and counts nothing)', async () => {
   const waiting = await botsWith([mailWs()], { 'folder:mw': [{ terminalId: null, title: null, agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 'x' }] })
   assert.equal(waiting.bots.find((b: any) => b.name === 'Mail Watch').state, 'needs-you')
-  assert.equal(waiting.needs, 2) // Shop's blocked agent and the bot
+  assert.equal(waiting.needs.length, 2) // Shop's blocked agent and the bot
+  // snapshot.needs is the one answer (src/needs.ts): what, why and since, so no reader works it out again
+  const mw = waiting.bots.find((b: any) => b.name === 'Mail Watch')
+  assert.deepEqual(waiting.needs.map((n: any) => [n.kind, n.reason]), [['bot', 'waiting'], ['agent', 'blocked']])
+  assert.deepEqual(waiting.needs[0], { id: `bot:${mw.id}`, kind: 'bot', label: 'Mail Watch', since: 1, reason: 'waiting', workspaceId: null, botId: mw.id })
+  const shop = waiting.planets.find((p: any) => p.name === 'Shop').moons[0].agents.find((a: any) => a.state === 'blocked')
+  assert.deepEqual(waiting.needs[1], { id: shop.key, kind: 'agent', label: `${shop.title || shop.task || shop.agent} · Shop`, since: shop.since, reason: 'blocked', workspaceId: shop.workspaceId, botId: null, terminalId: shop.terminalId })
   const done = await botsWith([mailWs()], { 'folder:mw': [{ terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 'x' }] })
   assert.equal(done.bots.find((b: any) => b.name === 'Mail Watch').state, 'idle')
-  assert.equal(done.needs, 1)
+  assert.equal(done.needs.length, 1)
 })
 
 test('the join is by workspace name, not folder: a bot folder named for another bot does not light this one, nor does a non-bot folder', async () => {
@@ -560,9 +573,12 @@ test('the recheck only ever clears: a chat that now asks something new does not 
 
 // ---- Subagents inside a session (src/subagents.ts). The staged fixture session holds 2 running subagents, 1 just finished, and 2
 // that must not be drawn (crashed long ago, finished long ago). Orca's sessionId names the transcript; deps.findTranscript points there.
-const subFixture = stageSubagents(Date.now())
-after(() => subFixture.cleanup())
-const toFixture = (ids: string[]) => async (id: string) => (ids.includes(id) ? subFixture.transcript : null)
+// Staged when the first test needs it, not when the file loads: a subagent that finished 20 s ago is gone 90 s after it finished, and on a busy
+// Mac the tests above can take longer than that.
+let staged: ReturnType<typeof stageSubagents> | undefined
+const subFixture = () => (staged ??= stageSubagents(Date.now()))
+after(() => staged?.cleanup())
+const toFixture = (ids: string[]) => async (id: string) => (ids.includes(id) ? subFixture().transcript : null)
 const allAgents = (s: any) => [s.sunAgent, ...s.inner.flatMap((m: any) => m.agents), ...s.planets.flatMap((p: any) => p.moons.flatMap((m: any) => m.agents))].filter(Boolean)
 const subRows = (subs: any[]) => subs.map((x: any) => [x.label, x.state])
 const FIXTURE_ROWS = [['ABC-12 council: ux-expert', 'working'], ['ABC-12 council: apex-expert', 'working'], ['ABC-12 adversarial challenge', 'finished']]
@@ -873,7 +889,7 @@ test('to-do: Beads first, then the task files; an adapter is told the agent\'s w
   }
 })
 
-// ---- To-do beads from a real Beads run (2026-12-21): a Mod Maker structured worker in worktree hammerhead claimed with
+// ---- To-do beads from a real Beads run (2026-12-21): a Map Maker structured worker in worktree hammerhead claimed with
 // BEADS_ACTOR=hammerhead in the shared store, and the panel drew no beads. The live shapes: Orca names the worktree by its display name
 // ("Fix live todo beads") and a renamed branch, so the folder name the worker claims with matched none of its names; and its project was
 // hidden in Orca's sidebar, so the worktree was never read and the worker had no rail row. The bead and the worker-list row below are
@@ -943,4 +959,77 @@ test('to-do beads, bad control: a bead claimed by another worktree (BEADS_ACTOR=
   } finally {
     rmSync(store, { recursive: true, force: true })
   }
+})
+
+// ---- A store outside the repo (2026-12-22): the pair set in the gear reaches the reader. orbit.todo.sources is what the gear's To-do
+// lists section draws, asked when it opens, so a snapshot never looks for a store.
+test('to-do beads: a pair saved with orbit.config.set gives a worker its list, and the gear lists it; control: with no pair, or switched off, it has none', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'orbit-pair-'))
+  try {
+    const store = join(root, 'store', '.beads')
+    mkdirSync(join(store, 'embeddeddolt'), { recursive: true })
+    mkdirSync(join(root, 'hammerhead'))
+    const ws = { ...hammerhead('shop', 'shop'), path: join(root, 'hammerhead') }
+    let runs = 0
+    const o = boot({}, hammerAgents(ws), { bdBin: '/fake/bd', bdExec: async () => (runs++, { code: 0, stdout: BD_LIST }), subsMs: 40, tasksRoots: [] }, [ws])
+    const mine = (s: any) => allAgents(s).filter((a: any) => a.todo)
+    assert.equal(mine(await o.call('orbit.snapshot', { full: true })).length, 0)
+    assert.deepEqual((await o.call('orbit.todo.sources')).beads, { on: true, bd: true, found: [], pairs: [] })
+    const pair = { repo: ws.path, beads: store }
+    const { config } = await o.call('orbit.config.set', { beadsStores: [pair, { repo: ws.path + '-gone', beads: store }] })
+    assert.equal(config.beadsStores.length, 2)
+    await waitFor(() => o.posts.some(([n, d]) => n === 'orbit.snapshot' && mine(d).length === 1))
+    assert.deepEqual((await o.call('orbit.todo.sources')).beads.pairs, [{ ...pair, note: '' }, { repo: ws.path + '-gone', beads: store, note: `No folder at ${ws.path}-gone.` }])
+    o.posts.length = 0
+    await o.call('orbit.config.set', { beads: false })
+    await waitFor(() => o.posts.some(([n, d]) => n === 'orbit.snapshot' && mine(d).length === 0))
+    assert.equal((await o.call('orbit.todo.sources')).beads.on, false)
+    const at = runs
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(runs, at, 'off: bd does not run again')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+test('orbit.todo.sources: the projects with a store of their own are listed by name; with no bd it says so and still lists them', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'orbit-found-'))
+  const was = projects[1].path
+  try {
+    mkdirSync(join(root, '.beads', 'embeddeddolt'), { recursive: true })
+    projects[1].path = root
+    const o = boot({}, {}, { bdBin: null, tasksRoots: [] })
+    assert.deepEqual((await o.call('orbit.todo.sources')).beads, { on: true, bd: false, found: [{ repo: 'Shop', store: join(root, '.beads') }], pairs: [] })
+  } finally {
+    projects[1].path = was
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('orbit.todo.claude: the confirm changes nothing, the token makes the change, and a new worker still knows the line is Orbit\'s', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'orbit-acct-'))
+  try {
+    const file = join(root, 'settings.json')
+    writeFileSync(file, '{\n  "a": 1\n}\n')
+    const o = boot({}, {}, { bdBin: null, claudeAccounts: async () => [{ name: 'Test', dir: root, orca: false }] })
+    const row = async () => (await o.call('orbit.todo.sources')).claude[0]
+    assert.deepEqual([(await row()).state, (await row()).on], ['off', false])
+    const q = await o.call('orbit.todo.claude', { id: root, on: true })
+    assert.equal(readFileSync(file, 'utf8'), '{\n  "a": 1\n}\n')
+    assert.equal((await o.call('orbit.todo.claude', { id: '/elsewhere', on: true, token: q.token })).ok, false)
+    const r = await o.call('orbit.todo.claude', { id: root, on: true, token: q.token })
+    assert.equal(r.ok, true, r.message)
+    assert.deepEqual([(await row()).state, (await row()).on], ['on', true])
+    assert.equal(Object.keys(o.store.get('todo.claude') as object).length, 1)
+    const off = await o.call('orbit.todo.claude', { id: root, on: false })
+    const back = await o.call('orbit.todo.claude', { id: root, on: false, token: off.token }) // the same second: its copy has its own name
+    assert.equal(back.ok, true, back.message)
+    assert.equal(readFileSync(file, 'utf8'), '{\n  "a": 1\n}\n')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+test('accountNames: an Orca account is named by its email; junk names none', async () => {
+  const { accountNames } = await import('../src/sources.ts')
+  assert.deepEqual([...accountNames(JSON.stringify({ result: { claude: { accounts: [{ id: 'a1', email: 'kim@example.com' }, { id: 2 }, null] } } }))], [['a1', 'kim@example.com']])
+  for (const x of ['', '{}', '[]', '{"result":{"claude":{"accounts":3}}}']) assert.equal(accountNames(x).size, 0)
 })

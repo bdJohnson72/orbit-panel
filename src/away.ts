@@ -1,4 +1,4 @@
-// Since you left, the away card (Designer's since-1, picked 2026-12-19), the pure half. The person counts as away when the Orbit panel has not
+// Since you left, the away card (design since-1, picked 2026-12-19), the pure half. The person counts as away when the Orbit panel has not
 // been visible for AWAY_MS or more (the panel says when it is visible with orbit.seen; src/worker.ts). While they are gone the worker keeps
 // building snapshots (bot poll, agent events), and each build is turned into rows (rowsOf) and compared with the build before (changes),
 // so a worker that finished and was dropped from the sky 90 s later is still in the log. On their return awayLines groups what changed

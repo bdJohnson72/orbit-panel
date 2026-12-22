@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orbit</title>
     <link rel="stylesheet" href="orbit.css" />
+    <script src="skies.js"></script>
   </head>
   <body>
     <main id="app" aria-label="Fleet orbit">
@@ -17,36 +18,39 @@
           <button id="score-waiting" class="score-n waiting" type="button" data-kind="waiting"></button>
           <button id="score-failing" class="score-n failing" type="button" data-kind="failing"></button>
           <button id="score-stuck" class="score-n stuck some" type="button" data-kind="stuck" hidden></button>
-          <span id="score-down" class="score-down" role="status" hidden></span>
         </span>
         <div id="score-list" class="score-list" role="tooltip" hidden></div>
         <button id="rail-btn" class="rail-btn" type="button" aria-controls="rail" aria-expanded="false" hidden>Out working</button>
-        <button id="back" class="back" type="button" hidden>← all</button>
+        <button id="back" class="back" type="button" aria-label="Back to all projects" title="Back to all projects" hidden>← all</button>
+        <button id="help" class="gear help" type="button" aria-controls="legend" aria-expanded="false" aria-label="What the marks mean" title="What the marks mean">?</button>
         <button id="gear" class="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Orbit settings" title="Settings">
           <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="7.6" stroke-width="2.6" stroke-dasharray="3.0 3.0" /><circle cx="10" cy="10" r="5.6" stroke-width="1.6" /><circle cx="10" cy="10" r="2.2" stroke-width="1.5" /></svg>
         </button>
       </header>
       <div class="stage">
         <p id="empty" class="empty" hidden>Add a project in Orca and start an agent to see it here.</p>
-        <canvas id="sky" role="img" aria-label="Night-sky map of your agents: projects as planets, agents as small lights, and an optional sun in the middle"></canvas>
+        <canvas id="sky" role="img" aria-label="Sky map of your agents: projects as planets, agents as small lights, and an optional sun in the middle"></canvas>
         <div id="dusk" class="dusk" aria-hidden="true" hidden></div>
-        <button id="decide-tab" class="decide-tab" type="button" aria-controls="decide" aria-expanded="false" title="Decide now (D)" hidden><b id="decide-n"></b><span>to decide</span></button>
+        <button id="decide-tab" class="decide-tab" type="button" aria-controls="decide" aria-expanded="false" title="Decide now (D)" hidden><b id="decide-n"></b><span>waiting</span></button>
         <aside id="decide" class="decide" aria-label="Decide now: what waits on you" hidden></aside>
         <section id="away" class="away" aria-label="While you were away" hidden></section>
         <aside id="rail" class="rail" aria-label="Workers out from your bots" hidden>
           <div class="rail-head"><span class="rail-title">Out working</span><span id="rail-sum" class="rail-sum"></span></div>
+          <button id="rail-filter" class="rail-filter" type="button" hidden></button>
           <div id="rail-list" class="rail-list"></div>
-          <p id="rail-note" class="rail-note">Click a worker to open its terminal or chat</p>
+          <p id="rail-note" class="rail-note"></p>
+          <p id="rail-past" class="rail-note past" hidden></p>
         </aside>
       </div>
-      <footer id="legend">
-        <span><i class="dot work"></i>agent (your session)</span>
-        <span><i class="moon-key"></i>subagent moon</span>
-        <span><i class="dock-key"></i>bot on a gold arc by a planet = bound to it</span>
-        <span><i class="cable-key"><b>2</b></i>cable with a number = workers out away from home, each named in the rail</span>
-        <span><i class="slack-key"></i>slack dashed cable, amber dot = a worker with no progress (stuck)</span>
-        <span><i class="dot need"></i>needs you</span>
-        <span><i class="dot done"></i>done (fades 10 min)</span>
+      <footer id="legend" aria-label="What the marks mean" hidden>
+        <span><i class="dot work"></i><span>agent (your session)</span></span>
+        <span><i class="moon-key"></i><span>subagent moon</span></span>
+        <span><i class="dock-key"></i><span>bot on an arc by a planet = bound to it</span></span>
+        <span><i class="cable-key"><b>2</b></i><span>cable with a number = workers out away from home, each named in the rail</span></span>
+        <span><i class="slack-key"></i><span>slack dashed cable, amber dot = a worker with no progress (stuck)</span></span>
+        <span><i class="dot need"></i><span>needs you</span></span>
+        <span><i class="dot fail"></i><span>failed</span></span>
+        <span><i class="dot done"></i><span>done<span class="day">, hollow</span> (fades 10 min)</span></span>
       </footer>
  <section id="settings" class="sheet settings" role="dialog" aria-label="Orbit settings" hidden></section>
       <div id="card" class="card" hidden></div>
@@ -54,11 +58,13 @@
     </main>
     <script src="system.js"></script>
     <script src="field.js"></script>
+    <script src="layout.js"></script>
     <script src="look.js"></script>
     <script src="tilt.js"></script>
     <script src="pick.js"></script>
     <script src="scenery.js"></script>
     <script src="bots.js"></script>
+    <script src="patch.js"></script>
     <script src="rail.js"></script>
     <script src="score.js"></script>
     <script src="decide.js"></script>

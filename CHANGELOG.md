@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.5.0 "Daylight" (2026-12-22)
+
+A light sky, a record of what got done, one number for what waits on you, and a sky where nothing sits on anything else. Orbit asks for no new access, and your settings carry over.
+
+New:
+
+- **A light sky.** Orbit follows Orca's light or dark theme and changes with it while it is open. The gear has **Sky**: Auto (the default), Light or Dark, so you can keep the light sky under a dark theme. By day state shows by shape as well as colour: working is a solid dot, waiting on you and stuck are amber in a steady ring, and done is hollow. The night sky keeps its look.
+- **A history of what finished.** "12 finished today, 340 since Nov 3", at the foot of the Out working rail and in the sun's card. Each finished worker and agent is counted once, through restarts, and Orbit finds most of what finished while it was not running. The record is on this computer only. Each finish is kept for 30 days, then only the counts. **Gear → History** says what is stored and clears it, after asking once more.
+- **Agents that wait are in the drawer.** An agent that is blocked or waiting, and a bot that asks in its chat without an item, now have a row of their own with **Open chat**. It opens the bot's chat, or the agent's terminal, or its workspace when it has no terminal. The amber tab and the status bar count them too, with "Show Orca bots" off as well.
+- **To-do lists in the settings.** One section for both sources. Beads: a switch, the projects where Orbit found a store, and pairs of folders for a store kept outside its repo, whose workers used to show no list. Claude: a switch for each account that turns on Claude Code's own to-do lists. It is off by default, and asks before it adds one line to that account's `settings.json`.
+- **Tell me what you think.** The README links to a short form: three questions, one of them required.
+
+Clearer:
+
+- **One count.** The header, the amber tab, the drawer and the status bar all say "waiting" with the same number, and it is the number of rows in the drawer. A bot and its own open question used to count as two, and the tab and the status bar said "to decide".
+- **The question comes first.** A row in the drawer leads with what is asked, in bold, on up to two lines, with who asks below it. The line that names the keys stays in view, and the bottom edge fades while there is more below.
+- **A bot that holds a question wears the amber ring while it works too.** Its hover card starts with its questions: "5 waiting · oldest 4h", the first three, then "+2 more". A click opens the drawer at the oldest one still open.
+- **A quieter header.** The line of counts on the left is gone. Its place stays empty unless something is wrong, and then it says so in red: "Orca CLI not answering since 09:41". A screen reader still gets the counts. Agents outside any project are named at the top of the gear.
+- **The legend is behind a "?"** beside the gear. The "?" again, a click outside or Esc closes it.
+- **In a narrow panel the Out working list closes** on a click outside or Esc, as the drawer does, and that click does nothing else. The docked list stays.
+- **A filter says what it hides:** "The filter hides 5 workers · show all".
+- **A bot's home is pale, not gold.** Its name, its arc and "home of" in the rail no longer look like the amber of something that waits.
+- **A failure looks like one.** An agent whose last turn failed is a red disc with a cross, no longer the green of a finished one, and a worker whose dispatch failed has a red "failed" row. The legend lists it, and the header's "failing" counts both, only when there are any.
+- **Labels keep clear.** Names, labels and their thin lines keep off every agent's dot, off each other and inside the panel. One pass now places everything that has a label, at most once a second, so nothing jitters. A bot's label stays by its bot, and one that has to sit farther away gets a thin line to it. The hover card sits beside what it is about, never over it. The folded "Since 9:41" line and the green star of a finished list keep clear as well.
+- **Less to read.** A worker with no to-do list has a shorter row, without the words "no to-do list". The names of idle planets and the rail's counts are easier to read in the night sky.
+
+Fixed:
+
+- **A refresh keeps your place.** New data no longer rebuilds the rail and the decide drawer, so the button you were on, the card you were reading and how far you had scrolled all stay.
+- **In a narrow sidebar**, the "Out working" button, the "?" and the gear are always whole (counts that are zero go first, then the words shorten), and the amber ring of a bot at the edge is no longer cut off.
+- **The open decide drawer no longer covers the sky** beside a docked rail: the sky fits the room that is left. In the sidebar it still opens over it.
+- **Bots pass clear of the amber tab** on the left edge.
+- **Beads in a repo that tracks its store**: `bd` runs once for all its worktrees, not once for each.
+
+Access is unchanged from 1.4.0, and Orbit still asks for no `terminal:send`. New: Orbit can change one Claude setting, only when you flip its switch and confirm. The history is kept in the plugin's own storage, which Orbit already had.
+
+For development:
+
+- GitHub Actions runs `dev/ci.sh` on every push and pull request, with Orca's own Linux release. A check that skips when it should not fails the run.
+- The long text of the README is now [docs/REFERENCE.md](docs/REFERENCE.md).
+- `panel/skies.js` holds both skies' colours, and `test/skies.test.ts` works out every word's and mark's contrast from them. `panel/layout.js` is the one layout pass, and `test/layout-overlap.test.ts` fails on any two things that overlap, over a crowded sky and 24 random ones.
+- `dev/sky-lab.ts` draws every surface in both skies, `dev/store.ts` makes the store images and a short recording, and `dev/snapshot-fixture.ts` prints the real worker's snapshot for a fixture.
+
 ## 1.4.0 "Still sky" (2026-12-21)
 
 New:

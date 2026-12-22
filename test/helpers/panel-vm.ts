@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const PANEL = fileURLToPath(new URL('../../panel/', import.meta.url))
-const SCRIPTS = ['system.js', 'field.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'rail.js', 'score.js', 'decide.js', 'away.js', 'orbit.js']
+const SCRIPTS = ['skies.js', 'system.js', 'field.js', 'layout.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'patch.js', 'rail.js', 'score.js', 'decide.js', 'away.js', 'orbit.js']
+
+import { skyNeeds } from '../../src/needs.ts'
+
+/** The snapshot with its needs list: its own when it has one, else the worker's answer for its raw states. */
+export const withNeeds = (s: any): any => (s && typeof s === 'object' && !Array.isArray(s.needs) ? { ...s, needs: skyNeeds(s) } : s)
 
 export type Call = [string, ...unknown[]]
 export type Panel = {
@@ -16,6 +21,10 @@ export type Panel = {
   frame: (t: number) => void
   snap: (s: unknown) => Promise<void>
   posted: Array<[string, unknown]>
+  /** The custom properties written on <html> (panel/skies.js). */
+  vars: Record<string, string>
+  /** Orca's theme changes while the panel is open: the class on <html>, then the theme event. */
+  setTheme: (t: 'light' | 'dark') => void
   /** Fires a window event (keydown) at the panel's own listeners. */
   key: (key: string, extra?: Record<string, unknown>) => void
   /** A pointer click as the page dispatches it: pointerdown at the window, then click through the window's capture listeners (any may
@@ -116,7 +125,7 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
  * (default: reduced or full). */
 // hidden: the page never runs a ResizeObserver callback (as a hidden window does), so the harness does not call resize() for it.
 // answer: what the worker answers a request the harness does not (orbit.seen, for the away card); undefined falls through to { ok: true }.
-export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolean; system?: boolean; motion?: 'auto' | 'reduced' | 'full'; now?: number; hidden?: boolean; mutate?: (name: string, src: string) => string; answer?: (name: string, data: unknown) => unknown } = {}): Promise<Panel> {
+export async function loadPanel(opts: { theme?: 'light' | 'dark'; w?: number; h?: number; reduced?: boolean; system?: boolean; motion?: 'auto' | 'reduced' | 'full'; now?: number; hidden?: boolean; mutate?: (name: string, src: string) => string; answer?: (name: string, data: unknown) => unknown } = {}): Promise<Panel> {
   const W = opts.w ?? 360
   const H = opts.h ?? 640
   const log: Call[] = []
@@ -203,6 +212,11 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
       }
     }
   }
+  // <html>: Orca marks its theme on it as a class, and panel/skies.js writes the sky's custom properties on it
+  const vars: Record<string, string> = {}
+  let theme = opts.theme ?? 'dark'
+  sandbox.document.documentElement = { classList: { contains: (c: string) => c === theme }, dataset: {}, style: { setProperty: (k: string, v: string) => (vars[k] = v), colorScheme: '' } }
+  sandbox.orca.on = (n: string, f: (m: unknown) => void) => ((handlers['orca:' + n] = f), { dispose() {} })
   sandbox.window = sandbox
   sandbox.globalThis = sandbox
   const ctx = vm.createContext(sandbox)
@@ -222,6 +236,11 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
   return {
     ctx,
     log,
+    vars,
+    setTheme(t: 'light' | 'dark') {
+      theme = t
+      handlers['orca:theme']?.({ colorScheme: t })
+    },
     posted,
     run,
     key(key: string, extra: Record<string, unknown> = {}) {
@@ -263,7 +282,10 @@ export async function loadPanel(opts: { w?: number; h?: number; reduced?: boolea
       clockMs = (opts.now ?? 1_000_000) + t * 1000
       run(`S.clock = ${t}; S.t = ${t}; S.lastDraw = 0; S.last = 0; S.raf = 0; frame(${clockMs})`)
     },
-    async snap(s: unknown) {
+    async snap(s0: unknown) {
+      // a hand-written fixture sky carries raw states only: it gets the needs the worker would post (src/needs.ts skyNeeds), unless it
+      // brings its own list (the tests that prove the panel reads snapshot.needs and nothing else)
+      const s = withNeeds(s0)
       snapshot = s
       handlers['orbit.snapshot']?.(s)
       await settle()

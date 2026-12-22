@@ -1,4 +1,4 @@
-// Since you left, the away card (Designer's since-1, picked 2026-12-19), in the real panel (helpers/panel-vm.ts). The worker answers
+// Since you left, the away card (design since-1, picked 2026-12-19), in the real panel (helpers/panel-vm.ts). The worker answers
 // orbit.seen with the card (src/away.ts; test/away.test.ts); the panel draws "While you were away · 2h 14m" on top of the rail, one line
 // per kind, adds "N stuck" (amber) from the stuck workers it already knows and takes them out of the other lines, filters the sky to a
 // line's bots and workers on a click, and folds to one line on × or after a minute. Red only on failed.

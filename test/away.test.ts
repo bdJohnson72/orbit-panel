@@ -1,4 +1,4 @@
-// Since you left, the away card (Designer's since-1, picked 2026-12-19): the pure half (src/away.ts). Each build, the worker turns the
+// Since you left, the away card (design since-1, picked 2026-12-19): the pure half (src/away.ts). Each build, the worker turns the
 // snapshot into rows (agents, bots, a bot's workers, decide-now waits) and logs what changed against the build before; on the person's return
 // the changes since they were last there are grouped by kind. The panel (test/away-panel.test.ts) draws them and adds the stuck line.
 import assert from 'node:assert/strict'

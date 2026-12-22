@@ -1,4 +1,4 @@
-// Concept 3 (Designer, picked 2026-12-18): the system fills the left of a big panel and an "Out working" rail on the right names every
+// Concept 3 (picked 2026-12-18): the system fills the left of a big panel and an "Out working" rail on the right names every
 // worker a bot sent out. panel/rail.js is the pure half (no DOM): which cards, which rows, where each row sits, and how the sky fits.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -38,7 +38,7 @@ test('cards: a worker whose project is not drawn has no card (it stays a moon ro
 test('cards: an off-sky worker gets a card named for its project, its row carrying its to-do list; no cable, and the header counts it', () => {
   const todo = { source: 'beads', items: [{ id: 'orb-lra.9', text: 'Claimed', state: 'now', added: null }], nowSince: T - 1000, finishedAt: null }
   const off = { id: 'w9', label: 'Beads trial', state: 'working', since: T - 60_000, progressAt: T - 1000, workspaceId: 'repo-1::/x/hammerhead', planet: null, project: 'orbit-panel', terminalId: 't-9', todo }
-  const bots = [{ ...bot('mm', 'Mod Maker', [astro('a', 'p:sf')]), offSky: [off] }]
+  const bots = [{ ...bot('mm', 'Map Maker', [astro('a', 'p:sf')]), offSky: [off] }]
   const cards = R.cards(bots, (id: string) => (id === 'p:sf' ? 'Atlas' : null))
   assert.deepEqual(cards.map((c: any) => [c.planet, c.name, c.offSky === true, c.workers.map((w: any) => w.id)]), [['p:sf', 'Atlas', false, ['a']], ['off:orbit-panel', 'orbit-panel', true, ['w9']]])
   assert.deepEqual(cards[1].workers[0].todo, todo)

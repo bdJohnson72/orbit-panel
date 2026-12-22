@@ -1,5 +1,5 @@
-// Orbit 1.2, "Bots belong somewhere": concept 2, "Docked at home" (Designer, picked 2026-12-18). A bound bot leaves the rim and docks on
-// a short gold arc beside its first bound project; the rim holds only unbound bots. A second bound project gets a dotted gold lane. A bot
+// Orbit 1.2, "Bots belong somewhere": concept 2, "Docked at home" (picked 2026-12-18). A bound bot leaves the rim and docks on
+// a short pale arc beside its first bound project; the rim holds only unbound bots. A second bound project gets a dotted lane. A bot
 // working at home needs no cable; a cable means work away from home. A bot bound only to a project the sky does not draw stays on the rim.
 // The rules run in the real panel under node (helpers/panel-vm.ts); each has a bad control that fails with the rule removed.
 import assert from 'node:assert/strict'
@@ -96,7 +96,7 @@ test('bad control: with the dock rule removed from placeOf, a bound bot is seate
 })
 
 // Picked 2026-12-18: a bound bot that needs you stays at its dock. Since concept 2 (2026-12-20) no bot moves when it needs you and no
-// pill says so: the docked bot keeps its plain gold name and gets the amber ring (bots.js drawBot), and an unbound one keeps its rim seat.
+// pill says so: the docked bot keeps its plain name and gets the amber ring (bots.js drawBot), and an unbound one keeps its rim seat.
 const NEEDY = () => {
   const s = FLEET()
   s.bots[1].state = 'needs-you' // Quill, bound to Gamma
@@ -109,7 +109,7 @@ const needyCheck = (p: Panel) => {
   const L = JSON.parse(p.run(`JSON.stringify(S.botLabs.get('bot:qui'))`))
   assert.equal(L.plain, true)
   assert.equal(L.txt, 'Quill') // no needs-you pill: its name, as at rest
-  assert.deepEqual(L.col, [...p.run('COL.gold')])
+  assert.deepEqual(L.col, [...p.run('COL.home')])
 }
 
 test('a bound bot that needs you stays at its dock with its plain name, no pill (and an unbound one keeps its rim seat)', async () => {
@@ -167,18 +167,19 @@ test('bad control: cables that ignore the binding draw one from a bot working at
   assert.deepEqual(m.exports.cables(bots, () => true).map((c: any) => c.bot), ['led', 'rov'])
 })
 
-test('the sky draws a gold dock arc for each docked bot and a dotted gold lane to a second bound project, and nothing gold with no binding', async () => {
+test('the sky draws a dock arc for each docked bot and a dotted lane to a second bound project, and neither with no binding', async () => {
   const p = await fleet()
   const docks = JSON.parse(p.run(`JSON.stringify(S.dockAt.map(d => [d.bot, d.planet, d.lanes.map(l => l.planet)]))`))
   assert.deepEqual(docks.sort(), [['led', 'p:p-beta', []], ['qui', 'p:p-gamma', []], ['rel', 'p:p-delta', ['p:p-zeta']]])
   p.log.length = 0
   p.frame(42)
+  assert.ok(p.log.some((c) => c[0] === '=strokeStyle' && c[1] === p.run('rgba(COL.home, SKY.home.arc)')), 'the arc is the pale label colour')
   assert.ok(p.log.some((c) => c[0] === 'setLineDash' && Array.isArray(c[1]) && (c[1] as number[]).length > 0), 'a dashed lane was drawn')
   const q = await fleet(undefined, bareSky([bot('i1', 'Idle one', 'idle')]))
   assert.deepEqual(q.run(`S.dockAt.length`), 0)
 })
 
-test('labels: a docked idle bot shows its name; a docked busy bot its pill with a gold rim; an unbound idle bot none', async () => {
+test('labels: a docked idle bot shows its name; a docked busy bot its pill with a pale rim; an unbound idle bot none', async () => {
   const p = await fleet()
   const labs = JSON.parse(p.run(`JSON.stringify([...S.botLabs.entries()].map(([id, L]) => [id, L.txt, !!L.plain, !!L.dock]))`))
   const by = Object.fromEntries(labs.map((l: any[]) => [l[0], l.slice(1)]))
@@ -197,7 +198,7 @@ test('hover card: a bot lists its bound projects under agent; one the sky does n
   assert.doesNotMatch(String(p.run(`cardHtml(S.byId.get('bot:i1'))`)), /projects/)
 })
 
-test('rail: a card says "home of <bot>" in gold for a bot bound to that planet, and "from <bot>" for one that is not', async () => {
+test('rail: a card says "home of <bot>" for a bot bound to that planet, and "from <bot>" for one that is not', async () => {
   const s = FLEET()
   s.bots[3].astronauts.push(astro('w6', 'p:p-beta')) // Rover also works on Ledger's home
   const p = await fleet(undefined, s)

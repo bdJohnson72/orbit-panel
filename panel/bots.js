@@ -22,6 +22,9 @@
 ;(function (root) {
   'use strict'
 
+  const Skies = typeof module !== 'undefined' && module.exports ? require('./skies.js') : root.OrbitSkies
+  const SK = () => Skies.now.bot // the drawn sky's bot colours; a change of sky clears the sprites (clearCache)
+
   const TAU = Math.PI * 2
   const SATELLITE_SIZE = 2.8 // world units: the satellite's body half-width; its wings reach about 3x that
   const STATION_MIN_R = 5.5 // a station's wheel radius in world units, from a 2-chat bot ...
@@ -32,12 +35,12 @@
   const SPIN_S = 60 // a working station's wheel: one turn a minute
   const LIT = [1, 0, 1, 1, 0, 0, 1, 0] // which modules' windows are lit, round the wheel
 
-  const LILAC = [190, 168, 250]
   const GREY = [152, 164, 189]
-  const BEAM = { working: [214, 196, 255], 'needs-you': [255, 184, 92] } // the busy ring and halo colour, by state
-  const IDLE_ALPHA = 0.6 // an idle bot is dimmed, so a busy one stands out
   const BUSY_MIN_PX = 16 // a busy bot's ring radius floor in px: a satellite is only a few px across, too small to see from a distance
-  const isBusy = (state) => state === 'working' || state === 'needs-you'
+  // A bot's look: need when snapshot.needs names it (the caller passes that in as need; this file never decides who needs the person), else
+  // its working, paused or idle state.
+  const lookOf = (state, need) => (need ? 'need' : state === 'working' || state === 'paused' ? state : 'idle')
+  const isBusy = (state, need) => !!need || state === 'working'
   const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
   const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a == null ? 1 : Math.max(0, Math.min(1, a))) + ')'
 
@@ -48,15 +51,15 @@
     const dim = (c) => c.map((v) => Math.round(v * k))
     const tone = (c) => dim(p ? mix(c, GREY, 0.85) : c)
     return {
-      hullHi: tone([236, 232, 252]),
-      hull: tone([176, 166, 222]),
-      hullLo: tone([84, 76, 138]),
-      seam: tone([52, 46, 96]),
-      cellLo: tone([26, 28, 78]),
-      cell: tone([52, 50, 136]),
-      cellHi: tone([128, 120, 232]),
-      frame: tone([150, 142, 210]),
-      halo: p ? GREY : BEAM[state] || LILAC,
+      hullHi: tone(SK().hullHi),
+      hull: tone(SK().hull),
+      hullLo: tone(SK().hullLo),
+      seam: tone(SK().seam),
+      cellLo: tone(SK().cellLo),
+      cell: tone(SK().cell),
+      cellHi: tone(SK().cellHi),
+      frame: tone(SK().frame),
+      halo: p ? GREY : state === 'need' ? SK().need : SK().working,
       lights: !p
     }
   }
@@ -113,8 +116,8 @@
     lg.addColorStop(0, 'rgba(255,255,255,0.16)')
     lg.addColorStop(0.38, 'rgba(255,255,255,0)')
     lg.addColorStop(0.55, 'rgba(6,8,24,0.16)')
-    lg.addColorStop(0.8, 'rgba(6,8,24,' + strength * 0.65 + ')')
-    lg.addColorStop(1, 'rgba(6,8,24,' + strength + ')')
+    lg.addColorStop(0.8, 'rgba(6,8,24,' + strength * SK().shadow.mid + ')')
+    lg.addColorStop(1, 'rgba(6,8,24,' + strength * SK().shadow.far + ')')
     x.fillStyle = lg
     x.fillRect(-r * 1.2, -r * 3.2, r * 2.4, r * 6.4)
     x.globalCompositeOperation = 'source-over'
@@ -240,8 +243,8 @@
     lg.addColorStop(0, 'rgba(255,255,255,0.14)')
     lg.addColorStop(0.4, 'rgba(255,255,255,0)')
     lg.addColorStop(0.5, 'rgba(6,8,24,0.12)')
-    lg.addColorStop(0.75, 'rgba(6,8,24,0.5)')
-    lg.addColorStop(1, 'rgba(6,8,24,0.85)')
+    lg.addColorStop(0.75, 'rgba(6,8,24,' + SK().shadow.wheel[0] + ')')
+    lg.addColorStop(1, 'rgba(6,8,24,' + SK().shadow.wheel[1] + ')')
     x.fillStyle = lg
     x.fillRect(-R, -R, 2 * R, 2 * R)
   }
@@ -340,8 +343,8 @@
       const g = x.createRadialGradient(0, 0, 0, 0, 0, r)
       g.addColorStop(0, 'rgba(255,252,255,1)')
       g.addColorStop(0.18, 'rgba(236,226,255,0.9)')
-      g.addColorStop(0.45, rgba(LILAC, 0.35))
-      g.addColorStop(1, rgba(LILAC, 0))
+      g.addColorStop(0.45, rgba(SK().light[0], SK().light[0][3]))
+      g.addColorStop(1, rgba(SK().light[1], SK().light[1][3]))
       x.fillStyle = g
       x.fillRect(-r, -r, 2 * r, 2 * r)
     })
@@ -365,7 +368,7 @@
     c.drawImage(front.c, -front.w / 2, -front.h / 2, front.w, front.h)
     if (!lit) return
     const a0 = c.globalAlpha
-    c.globalCompositeOperation = 'lighter'
+    c.globalCompositeOperation = Skies.now.ink ? 'source-over' : 'lighter'
     const lr = Math.max(2, Math.round(R * 0.12))
     const L = light(make, dpr, lr)
     const rm = R * 0.85
@@ -389,7 +392,7 @@
     c.drawImage(body.c, -body.w / 2, -body.h / 2, body.w, body.h)
     if (!on) return
     const a0 = c.globalAlpha
-    c.globalCompositeOperation = 'lighter'
+    c.globalCompositeOperation = Skies.now.ink ? 'source-over' : 'lighter'
     c.globalAlpha = a0 * on
     const lr = Math.max(2, Math.round(S * 0.42))
     const L = light(make, dpr, lr)
@@ -400,16 +403,29 @@
 
   // ------------------------------------------------------------ one body, one frame
 
-  // The needs-you mark: one steady amber ring and a small dot on it, up and to the right. Nothing in it depends on the clock.
-  function waitRing(g, r0, col, a) {
-    g.lineWidth = 1.8
-    g.strokeStyle = rgba(col, 0.85 * a)
+  // cased (a bot that works while an item of its own waits): the ring and dot lie on a wider ring of the ground's colour, so they read on the
+  // working halo. The needs-you mark: one steady amber ring and a small dot on it, up and to the right. Nothing in it depends on the clock.
+  function waitRing(g, r0, col, a, cased) {
+    const dot = Math.max(3, r0 * 0.16)
+    if (cased) {
+      const c = SK().casing
+      g.lineWidth = SK().wait.w + 3
+      g.strokeStyle = g.fillStyle = rgba(c, c[3] * a)
+      g.beginPath()
+      g.arc(0, 0, r0, 0, TAU)
+      g.stroke()
+      g.beginPath()
+      g.arc(r0 * 0.72, -r0 * 0.72, dot + 1.5, 0, TAU)
+      g.fill()
+    }
+    g.lineWidth = SK().wait.w
+    g.strokeStyle = rgba(col, SK().wait.a * a)
     g.beginPath()
     g.arc(0, 0, r0, 0, TAU)
     g.stroke()
     g.fillStyle = rgba(col, 0.95 * a)
     g.beginPath()
-    g.arc(r0 * 0.72, -r0 * 0.72, Math.max(3, r0 * 0.16), 0, TAU)
+    g.arc(r0 * 0.72, -r0 * 0.72, dot, 0, TAU)
     g.fill()
   }
 
@@ -417,16 +433,16 @@
   // motion (still) the ripples are drawn once at fixed sizes.
   function busyRings(g, r0, col, t, still, a) {
     const period = 2.2
-    const reach = 1.9
-    g.lineWidth = 2.6
-    g.strokeStyle = rgba(col, 0.9 * a)
+    const reach = SK().ripple
+    g.lineWidth = SK().ring.w
+    g.strokeStyle = rgba(col, SK().ring.a * a)
     g.beginPath()
     g.arc(0, 0, r0, 0, TAU)
     g.stroke()
     for (let i = 0; i < 2; i++) {
       const ph = still ? 0.35 + i * 0.35 : ((t / period) + i / 2) % 1
       g.lineWidth = 2.4 * (1 - ph * 0.5)
-      g.strokeStyle = rgba(col, Math.pow(1 - ph, 1.4) * 0.8 * a)
+      g.strokeStyle = rgba(col, Math.pow(1 - ph, 1.4) * SK().rippleA * a)
       g.beginPath()
       g.arc(0, 0, r0 * (1 + ph * reach), 0, TAU)
       g.stroke()
@@ -441,12 +457,13 @@
   function drawBot(g, o) {
     const make = o.make
     const dpr = o.dpr || 1
-    const P = palette(o.state)
-    const a = (o.alpha == null ? 1 : o.alpha) * (o.state === 'paused' ? 0.5 : o.state === 'idle' ? IDLE_ALPHA : 1)
-    const need = o.state === 'needs-you'
-    const working = o.state === 'working'
+    const look = lookOf(o.state, o.need)
+    const P = palette(look)
+    const a = (o.alpha == null ? 1 : o.alpha) * (look === 'paused' ? SK().paused : look === 'idle' ? SK().idle : 1)
+    const need = look === 'need'
+    const working = o.state === 'working' // also while an item of its own waits: it keeps its halo, ripples and turning wheel
     const still = !!o.still
-    const moving = working && !still // a bot that needs you is still: its body is one sprite, its mark one steady ring
+    const moving = working && !still // a bot that only waits is still: its body is one sprite, its mark one steady ring
     const t = o.t || 0
     const pulse = o.pulse == null ? 0.6 : o.pulse
     const size = sizeOf(o) * o.u // px: wheel radius or body half-size
@@ -454,32 +471,32 @@
     const station = o.kind === 'station'
     const big = (Number(o.chats) || 0) >= 20
     const modules = big ? 16 : 12
-    const key = o.kind + '|' + o.state + '|' + Math.round(size * 2) / 2 + '|' + dpr + '|' + (big ? 'b' : 's')
+    const key = o.kind + '|' + look + '|' + Math.round(size * 2) / 2 + '|' + dpr + '|' + (big ? 'b' : 's')
     g.save()
     g.globalAlpha = a
     g.translate(o.x, o.y)
 
-    if (need) waitRing(g, Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)), P.halo, a)
     if (working) {
       // a strong halo in the state's colour that breathes (a sprite, scaled and faded each frame)
       const r0 = Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)) // the busy ring: never smaller than BUSY_MIN_PX, however far out
       const hr = Math.ceil(r0 * 2.6)
-      const halo = sprite(make, 'halo|' + o.kind + '|' + o.state + '|' + hr + '|' + dpr, hr * 2, hr * 2, dpr, (x) => {
+      const halo = sprite(make, 'halo|' + o.kind + '|' + look + '|' + hr + '|' + dpr, hr * 2, hr * 2, dpr, (x) => {
         const hg = x.createRadialGradient(0, 0, 0, 0, 0, hr)
-        hg.addColorStop(0, rgba(P.halo, 0.6))
-        hg.addColorStop(0.35, rgba(P.halo, 0.22))
-        hg.addColorStop(1, rgba(P.halo, 0))
+        hg.addColorStop(0, rgba(SK().working, SK().halo[0]))
+        hg.addColorStop(0.35, rgba(SK().working, SK().halo[1]))
+        hg.addColorStop(1, rgba(SK().working, 0))
         x.fillStyle = hg
         x.fillRect(-hr, -hr, hr * 2, hr * 2)
       })
       const k = 1 + 0.08 * pulse
-      g.globalCompositeOperation = 'lighter'
+      g.globalCompositeOperation = Skies.now.ink ? 'source-over' : 'lighter'
       g.globalAlpha = a * (0.7 + 0.3 * pulse)
       g.drawImage(halo.c, -hr * k, -hr * k, hr * 2 * k, hr * 2 * k)
       g.globalCompositeOperation = 'source-over'
       g.globalAlpha = a
-      busyRings(g, r0, P.halo, t, still, a)
+      busyRings(g, r0, SK().working, t, still, a)
     }
+    if (need) waitRing(g, Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)), SK().need, a, working) // last, so the amber lies on the working light
     g.rotate(ang)
 
     if (station) {
@@ -507,7 +524,7 @@
   }
 
 
-  // ------------------------------------------------------------ where a bot sits (Designer concept 2, "Everyone on the rim", 2026-12-20)
+  // ------------------------------------------------------------ where a bot sits (design concept 2, "Everyone on the rim", 2026-12-20)
   // A bot's place says what it is doing. Its target, by state:
   //   bound to a drawn project           -> docked beside that planet, whatever its state (Orbit 1.2).
   //   needs you                          -> wherever it already is: needing you never moves a bot. The steady amber ring on it says it
@@ -565,6 +582,34 @@
   function keepOf(kind, size, u) {
     return Math.max(size * (kind === 'station' ? 1.25 : 2.1), u > 0 ? BUSY_MIN_PX / u : 0) * 1.2
   }
+  // How far a bot's solid drawing reaches from its centre in px (size: its scaled size in world units; u: px per world unit): its wings, or
+  // the ring a working bot (with its line) or one that needs you (with its dot) wears, whichever is wider. The halo and the sonar ripples
+  // are soft light, not part of it. This is the disc the layout pass keeps other things off.
+  function solidReachOf(kind, size, u, look) {
+    const wings = spanOf(kind, size) * u
+    const r0 = Math.max(BUSY_MIN_PX, size * u * (kind === 'station' ? 1.25 : 2.1))
+    return Math.max(wings, look === 'need' ? r0 + Math.max(3, r0 * 0.16) : look === 'working' ? r0 + 1.3 : 0)
+  }
+  // How far the ring a rim bot wears reaches from its seat in px, for the largest bot there is: the panel keeps this much room round the rim
+  // (orbit.js refit), whoever sits there now, so the sky does not change size when a bot starts to wait.
+  function rimReachOf(u) {
+    const r0 = Math.max(BUSY_MIN_PX, STATION_MAX_R * RIM_SCALE * u * 1.25, SATELLITE_SIZE * RIM_SCALE * u * 2.1)
+    return r0 + Math.max(3, r0 * 0.16) + 1
+  }
+  // The same drawing as a few discs in px, closer than one disc round the wing tips: the hub (the wheel and its docking arm, or the box,
+  // dish and whip; or the ring, whichever is wider) and a chain of discs along each solar wing. light: the angle from the bot to the
+  // middle of the sky (drawBot turns the bot by it, so the wings lie across that line). Each wing's discs cover its whole blanket.
+  function solidPartsOf(kind, size, u, look, x, y, light) {
+    const s = size * u
+    const station = kind === 'station'
+    const r0 = Math.max(BUSY_MIN_PX, s * (station ? 1.25 : 2.1))
+    const ring = look === 'need' ? r0 + Math.max(3, r0 * 0.16) : look === 'working' ? r0 + 1.3 : 0
+    const out = [{ c: [x, y, Math.max(ring, s * (station ? 1.7 : 2.45))] }]
+    const ax = -Math.sin(light)
+    const ay = Math.cos(light)
+    for (const sgn of [-1, 1]) for (const d of station ? [1.6, 2.4] : [1.7, 2.35, 3.0]) out.push({ c: [x + ax * sgn * d * s, y + ay * sgn * d * s, s * (station ? 0.8 : 0.75)] })
+    return out
+  }
   // n spots on the ring round the middle of the sky, the first below the middle.
   function aroundSpots(n, r) {
     return Array.from({ length: n }, (_, i) => {
@@ -580,33 +625,21 @@
     const r0 = Math.max(BUSY_MIN_PX, size * u * (kind === 'station' ? 1.25 : 2.1))
     return Math.max(wings, (Math.ceil(r0 * 2.6) * 1.08) / u)
   }
-  // Beside a planet { x, y, r }: on its outer side, swung round the planet toward the free side as little as it takes to keep the bot clear.
-  // reach: its scaled hit radius (how far off the planet it sits); over(x, y): how far the bot's drawing at (x, y) would land on what it
-  // must keep off (the panel's edge, another parked bot; 0 or less: clear). It tries the outer side, then ever wider turns either way (a
-  // 7.5 degree step, so the swing reads as a slide, not a jump); when no spot round the planet is clear, the same again a reach further
-  // out, up to PARK_STEPS times; with no clear spot at all, the one that lands least.
-  // gap: room left between the planet's edge and the bot's reach (PARK_GAP by default; the panel adds an astronaut's height, so its
-  // workers float in the open between the two).
-  function parkSpot(p, reach, over, gap) {
+  // Where a bot may sit beside a planet { x, y, r } (world units), best first: on its outer side, then ever wider turns either way round
+  // the planet (a 7.5 degree step, so a change of spot reads as a slide, not a jump), then the same again a reach further out, up to
+  // PARK_STEPS times. reach: its scaled hit radius; gap: room between the planet's edge and that reach (PARK_GAP by default; the panel adds
+  // the cable's room). Which one it takes is the layout pass's (layout.js): the first that fits.
+  function parkSpots(p, reach, gap) {
     const a0 = Math.hypot(p.x, p.y) > 1e-6 ? Math.atan2(p.y, p.x) : -Math.PI / 2
     const d0 = p.r + reach + (gap > 0 ? gap : PARK_GAP)
-    let best = null
-    let bestOver = Infinity
-    for (let k = 0; k <= (over ? PARK_STEPS : 0); k++) {
+    const out = []
+    for (let k = 0; k <= PARK_STEPS; k++) {
       const d = d0 + k * reach
       for (let i = 0; i <= PARK_TURNS; i++) {
-        for (const da of i === 0 ? [0] : i === PARK_TURNS ? [Math.PI] : [(i * Math.PI) / PARK_TURNS, (-i * Math.PI) / PARK_TURNS]) {
-          const s = { x: p.x + Math.cos(a0 + da) * d, y: p.y + Math.sin(a0 + da) * d }
-          const o = over ? over(s.x, s.y) : 0
-          if (o <= 0) return s
-          if (o < bestOver) {
-            best = s
-            bestOver = o
-          }
-        }
+        for (const da of i === 0 ? [0] : i === PARK_TURNS ? [Math.PI] : [(i * Math.PI) / PARK_TURNS, (-i * Math.PI) / PARK_TURNS]) out.push({ x: p.x + Math.cos(a0 + da) * d, y: p.y + Math.sin(a0 + da) * d })
       }
     }
-    return best
+    return out
   }
   // One step of a bot's move. prev: what the last frame kept ({ key, fx, fy, mix, x, y }) or null; key names the place (a change of key
   // starts a glide from where the bot is drawn now); target: { x, y } this frame. Still (reduced motion) or a first sight jumps.
@@ -655,7 +688,7 @@
     return { planets: (planets || []).map((p) => (ws.size ? { ...p, moons: keep(p.moons) } : p)), inner: keep(inner || []), extra }
   }
 
-  // ------------------------------------------------------------ the astronaut (Designer, round 4, 2026-12-16)
+  // ------------------------------------------------------------ the astronaut (design round 4, 2026-12-16)
   // drawAstronaut(ctx, x, y, size, angle, stateColor, lightDir, still, seed): one spacewalking worker. Plain canvas 2D, no sprites.
   //   x, y        the tether clip at the waist, in px: draw the tether to (x, y) first, then this, so the line meets the clip.
   //   size        the figure's height in px, helmet top to boots (16 in the sky, 20 while a planet is zoomed).
@@ -705,7 +738,7 @@
     // state glow: soft, the agent's colour, so it can be found at a glance (as the placeholder did)
     const gr = size * (small ? 1.05 : 0.85)
     const glow = ctx.createRadialGradient(x, y - 2 * u, 0, x, y - 2 * u, gr)
-    glow.addColorStop(0, rgba(col, small ? 0.5 : 0.22))
+    glow.addColorStop(0, rgba(col, small && !Skies.now.ink ? 0.5 : SK().astroGlow))
     glow.addColorStop(1, rgba(col, 0))
     ctx.fillStyle = glow
     ctx.beginPath()
@@ -829,7 +862,7 @@
     ctx.restore()
   }
 
-  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, aroundSpots, parkSpot, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, RIM_T, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, BEAM, IDLE_ALPHA, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
+  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, aroundSpots, parkSpots, solidReachOf, solidPartsOf, rimReachOf, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, RIM_T, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, lookOf, get BEAM() { return SK() }, get IDLE_ALPHA() { return SK().idle }, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitBots = api
 })(typeof window !== 'undefined' ? window : globalThis)

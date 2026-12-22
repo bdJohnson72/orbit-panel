@@ -100,7 +100,7 @@ function recorder() {
 const draw = (kind: string, state: string, extra: Record<string, unknown> = {}) => {
   B.clearCache() // every drawing here builds its sprites afresh, so their calls and colours are in this log
   const r = recorder()
-  B.drawBot(r.g, { x: 100, y: 80, u: 2.5, kind, chats: kind === 'station' ? 149 : 1, state, alpha: 1, pulse: 0.5, t: 10, light: 0.7, make: r.make, dpr: 1, ...extra })
+  B.drawBot(r.g, { x: 100, y: 80, u: 2.5, kind, chats: kind === 'station' ? 149 : 1, state: state === 'needs-you' ? 'idle' : state, need: state === 'needs-you', alpha: 1, pulse: 0.5, t: 10, light: 0.7, make: r.make, dpr: 1, ...extra })
   return r
 }
 const count = (calls: string[], name: string) => calls.filter((c) => c === name).length
@@ -234,6 +234,22 @@ test('working ripples move with the clock and hold under reduced motion; needs-y
   assert.equal(st('working', 0, true), st('working', 0.7, true))
   assert.equal(st('needs-you', 0), st('needs-you', 0.4))
   assert.equal(st('needs-you', 0), st('needs-you', 0.73))
+})
+
+test('a working bot that holds an open item: the lilac halo, ripples and turning wheel, and one steady amber ring on a casing, drawn after them', () => {
+  const amber = /255,184,92/
+  for (const kind of ['station', 'satellite']) {
+    const both = draw(kind, 'working', { need: true })
+    const at = both.styles.map((s, i) => (amber.test(s) ? i : -1)).filter((i) => i >= 0)
+    const lilac = both.styles.map((s, i) => (/214,196,255/.test(s) ? i : -1)).filter((i) => i >= 0)
+    assert.ok(at.length >= 2 && lilac.length >= 2, kind) // the ring and its dot; the halo and the ripples
+    assert.ok(Math.min(...at) > Math.max(...lilac), `${kind}: the amber is on top of the working light`)
+    assert.ok(both.calls.some((c: any) => JSON.stringify(c).includes('drawImage')), kind)
+    const st = (t: number) => draw(kind, 'working', { need: true, t }).styles
+    assert.notDeepEqual(st(0), st(0.7)) // it still moves
+    assert.deepEqual(st(0).filter((s) => amber.test(s)), st(0.7).filter((s) => amber.test(s))) // the amber does not
+    assert.ok(!draw(kind, 'working').styles.some((s) => amber.test(s)), kind) // control: with no item, no amber
+  }
 })
 
 test('an idle bot is drawn dimmer than a working one, and paused dimmer still', () => {

@@ -172,19 +172,19 @@ test('tipped: the force field measures on the flattened screen, so planet discs 
   }
 })
 
-// ---- The header counts every planet drawn, busy or idle, and an empty sky says how to fill it (S4 of the generic-user review).
+// ---- The screen reader's line counts every planet drawn, busy or idle, and an empty sky says how to fill it (S4 of the generic-user review).
 const bare = (patch: Record<string, unknown>) => Object.assign(fixture('sky-snapshot.json'), { sun: { mode: 'none', label: '', project: '' }, sunAgent: null, inner: [], bots: [], needs: 0, notes: [] }, patch)
-test('header: idle projects count ("0 agents · 2 projects"); with nothing to draw a help line shows (control: one planet, or a sun, hides it)', async () => {
+test('screen reader line: idle projects count ("0 agents · 2 projects"); with nothing to draw a help line shows (control: one planet, or a sun, hides it)', async () => {
   const p = await loadPanel()
   await p.snap(bare({ planets: [{ id: 'p-a', name: 'Alpha', moons: [], live: false }, { id: 'p-b', name: 'Beta', moons: [], live: false }] }))
-  assert.equal(p.run(`$('status').textContent`), '0 agents · 2 projects')
+  assert.equal(p.run(`$('sr').textContent`), '0 agents · 2 projects')
   assert.equal(p.run(`$('empty').hidden`), true)
   await p.snap(bare({ planets: [] }))
-  assert.equal(p.run(`$('status').textContent`), '0 agents · 0 projects')
+  assert.equal(p.run(`$('sr').textContent`), '0 agents · 0 projects. ' + p.run(`$('empty').textContent`))
   assert.equal(p.run(`$('empty').hidden`), false)
   await p.snap(bare({ planets: [], sun: { mode: 'project', label: 'Hub', project: 'Hub' } }))
   assert.equal(p.run(`$('empty').hidden`), true) // a sun is something on the sky
   await p.snap(bare({ planets: [{ id: 'p-a', name: 'Alpha', moons: [], live: false }] }))
-  assert.equal(p.run(`$('status').textContent`), '0 agents · 1 project')
+  assert.equal(p.run(`$('sr').textContent`), '0 agents · 1 project')
   assert.equal(p.run(`$('empty').hidden`), true)
 })

@@ -64,7 +64,7 @@ test('the message: item, question, the exact option label and the time; the comm
 
 test('status bar text', () => {
   assert.equal(statusText(0), 'Orbit')
-  assert.equal(statusText(2), 'Orbit · 2 to decide')
+  assert.equal(statusText(2), 'Orbit · 2 waiting')
 })
 
 const w = (key: string, bot = 'Atlas') => ({ key, bot, title: 'T ' + key, questions: [{ prompt: 'Q ' + key + '?', options: [], rec: null }] })

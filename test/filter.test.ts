@@ -9,9 +9,9 @@ const roots: SunRoot[] = [{ prefix: `${HOME}/experiments-`, label: 'Lab' }]
 const P = (id: string, name: string, path: string): ProjectRow => ({ id, name, path })
 const hub = P('hub', 'Hub', `${HOME}/work/hub`)
 const shop = P('shop', 'Shop', `${HOME}/work/shop`)
-const vault = P('v', 'Vault', `${HOME}/vault`)
+const violet = P('v', 'Violet', `${HOME}/violet`)
 const run = P('r1', 'run-aa', `${HOME}/experiments-2026-12-10/run-aa`)
-const projects = [hub, shop, vault, run]
+const projects = [hub, shop, violet, run]
 const W = (id: string, projectId: string | null) => ({ id, projectId })
 const workspaces = [W('w1', 'hub'), W('w2', 'shop'), W('w3', 'shop'), W('w4', 'v'), W('w5', 'r1'), W('w6', null)]
 const base = { hidden: [] as string[], sunProjectId: 'hub' as string | null, roots }

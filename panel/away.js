@@ -1,4 +1,4 @@
-// Since you left, the away card (Designer's since-1, picked 2026-12-19), the panel's pure half: no DOM, so test/away-panel.test.ts runs it
+// Since you left, the away card (design since-1, picked 2026-12-19), the panel's pure half: no DOM, so test/away-panel.test.ts runs it
 // under node through the real panel. The worker sends the card (src/away.ts: the absence and one line per kind of change); this adds the
 // "N stuck" line from the stuck workers the panel already knows (rail.js stuckBots) and takes a stuck worker out of every other line, so it
 // is listed once, then words each line and the folded one.

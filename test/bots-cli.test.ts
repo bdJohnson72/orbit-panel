@@ -76,7 +76,7 @@ test('a working CLI: bodies come from the list and each bot\'s chats, and the na
 test('the CLI is missing: an empty ring and a reason, no throw (control: the same call with the CLI present draws bodies)', async () => {
   const f = twoBots()
   const missing = await readBots({ now: NOW, bins: [join(f.dir, 'does-not-exist')] })
-  assert.deepEqual(missing, { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [], absent: true })
+  assert.deepEqual(missing, { bodies: [], unreachable: 0, error: 'the orca CLI was not found', bin: null, waits: [], links: [], absent: true })
   assert.equal((await readBots({ now: NOW, bins: [f.bin] })).bodies.length, 2)
 })
 

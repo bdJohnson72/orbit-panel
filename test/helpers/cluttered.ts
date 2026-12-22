@@ -11,7 +11,7 @@ const bot = (id: string, name: string, kind: string, state: string, astronauts: 
 /** The shot's sky: 13 planets, Hub and Sales neighbours, a bot parked by each (2 and 3 workers), and 8 idle or paused bots on the rim. */
 export function cluttered() {
   const s = JSON.parse(readFileSync(new URL('../fixtures/sky-snapshot.json', import.meta.url), 'utf8'))
-  const names = ['Tools', 'Hub', 'Embedded reporting', 'Sales', 'Notes', 'Repo one', 'Proof', 'Learning', 'Shared tools', 'Repo two', 'Vault', 'Repo three', 'Guide']
+  const names = ['Tools', 'Hub', 'Seasonal reporting', 'Sales', 'Notes', 'Repo one', 'Prism', 'Lectures', 'Shared parts', 'Repo two', 'Attic', 'Repo three', 'Guide']
   s.planets = names.map((n, i) => planet('p-' + i, n, n === 'Hub' ? 2 : n === 'Sales' ? 3 : i % 3 === 0 ? 1 : 0))
   s.sun = { mode: 'none', label: '', project: '' }
   s.sunAgent = null

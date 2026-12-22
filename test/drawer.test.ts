@@ -1,5 +1,5 @@
 // The decide-now drawer in the real panel (helpers/panel-vm.ts), concept 5 with the change picked 2026-12-18: closed, a slim amber edge
-// tab on the left of the sky (count and "to decide"); D toggles it. Open, the oldest wait is a full card and the rest are one-line rows. A
+// tab on the left of the sky (count and "waiting"); D toggles it. Open, the oldest wait is a full card and the rest are one-line rows. A
 // row's button only expands it into a full card: a choice is only ever made from a full card. Each rule has a bad control.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -39,7 +39,7 @@ const click = async (e: any) => {
 const chooses = (p: Panel) => p.posted.filter(([n]) => n === 'orbit.decide.choose')
 const text = (p: Panel) => inDrawer(p).map((e) => e.textContent).filter(Boolean).join(' | ')
 
-test('closed: a slim edge tab with the count and "to decide"; D opens the drawer and D closes it (control: no waits, no tab)', async () => {
+test('closed: a slim edge tab with the count and "waiting"; D opens the drawer and D closes it (control: no waits, no tab)', async () => {
   const p = await open()
   const tab = p.run(`$('decide-tab')`)
   assert.equal(tab.hidden, false)
@@ -89,7 +89,7 @@ test('a row\'s button expands it into a full card and sends nothing; the choice 
 
 test('bad control: a row whose button chooses its recommended option sends without expanding (caught)', async () => {
   const rowChooses: Mutate = (name, src) =>
-    edit('decide.js', `act.expand(it))`, `act.choose(it, 0, it.questions[0].options[it.questions[0].rec || 0]))`)(name, edit('decide.js', `b.dataset.act = 'expand'`, `b.dataset.act = 'choose'`)(name, src))
+    edit('decide.js', `act.expand(it))`, `act.choose(it, 0, it.questions[0].options[it.questions[0].rec || 0]))`)(name, edit('decide.js', `'expand', it.key`, `'choose', it.key`)(name, src))
   const p = await open(1920, 1000, rowChooses)
   p.key('d')
   const row = buttons(p, 'choose').find((b) => b.dataset.key === 'b2:u2:e2' && b.dataset.row === '1')
@@ -117,7 +117,7 @@ test('a note from the worker (a stale item) shows on its card', async () => {
   assert.match(text(p), /no longer waits on you: nothing was sent/)
 })
 
-test('read-only (the AIOS tab): no button that acts, and the card says to answer in Orca', async () => {
+test('read-only (the second-screen tab): no button that acts, and the card says to answer in Orca', async () => {
   const p = await open(1920, 1000, undefined, { on: true, items: items(), readOnly: true })
   p.key('d')
   assert.equal(buttons(p, 'choose').length, 0)
@@ -199,15 +199,16 @@ test('outside click: a click on a bot in the sky closes the open drawer and does
   await p.click(p.run('cv'), at)
   assert.equal(p.run(`$('decide')`).hidden, true, 'an outside click closes the drawer')
   assert.equal(acts(p).length, 0, 'the closing click must not also act on the sky')
-  await p.click(p.run('cv'), at) // drawer now closed: the same click is the sky's again
+  await p.click(p.run('cv'), botAt(p)) // drawer now closed, the sky back at its full width: a click on the bot is the sky's again
   assert.deepEqual(acts(p).map(([n, d]) => [n, (d as any).id]), [['orbit.bot.open', at.id]])
 })
 
 test('bad control: an outside click that closes the drawer but still passes through to the sky opens the bot\'s chat (caught)', async () => {
   const passThrough = edit('orbit.js', 'ev.stopPropagation()', 'void 0')
   const p = await open(1920, 1000, passThrough)
+  const at = botAt(p) // where the bot is with the drawer closed: the sky is back there when the closing press lets go
   p.key('d')
-  await p.click(p.run('cv'), botAt(p))
+  await p.click(p.run('cv'), at)
   assert.equal(p.run(`$('decide')`).hidden, true)
   assert.equal(acts(p).length, 1, 'the mutant lets the closing click through, which the test above forbids')
 })

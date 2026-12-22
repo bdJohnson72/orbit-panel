@@ -1,4 +1,4 @@
-// Stuck workers, the slack cable (Designer's stuck-1, picked 2026-12-19), in the real panel (helpers/panel-vm.ts). A worker is stuck when it
+// Stuck workers, the slack cable (design stuck-1, picked 2026-12-19), in the real panel (helpers/panel-vm.ts). A worker is stuck when it
 // is working with no progress for the gear's "Stuck after" (20 min by default; src/bots.ts progressAt, panel/rail.js quietOf). Then its
 // bot's cable sags, dashes and dims (when every worker on it is stuck) with an amber dot on its count badge (when any is); a docked bot
 // with no cable gets the amber dot on its dock; the stuck row tops its rail card, dimmed, with amber "no progress 42m"; the scoreboard

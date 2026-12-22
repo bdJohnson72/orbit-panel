@@ -6,13 +6,16 @@
 // small and large with the hover card held on a planet at 1110 and 520 px (headless Chrome will not make a window narrower than about
 // 500 px), the still sky with and without the gear panel open, and stuck workers (the slack cable) at 1920 and 800 px, with the
 // scoreboard's stuck list open on hover, and at large label size; the away card open and folded at 1920 and 800 px, and open at large.
-// Everyone on the rim (concept 2): rim-rest and rim-hover at 1920 and 800 px.
+// Everyone on the rim (concept 2): rim-rest and rim-hover at 1920 and 800 px. The layout pass (P2): layout-rest, layout-large at 1920 and
+// 800 px, layout-hover-800 (a card held on a planet) and layout-drawer-1920 (the drawer open), on the overlap test's real sky.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
 import { cluttered } from '../test/helpers/cluttered.ts'
+import { NOW as LAYOUT_NOW, realSky } from '../test/helpers/layout-sky.ts'
+import { withNeeds } from '../test/helpers/panel-vm.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const OUT = join(ROOT, 'shots')
@@ -49,7 +52,6 @@ function snapshot(sent: boolean, settings: Record<string, unknown> = {}) {
     ]
   }
   s.sources = { down: null }
-  s.needs = 3
   return s
 }
 
@@ -58,7 +60,6 @@ function snapshot(sent: boolean, settings: Record<string, unknown> = {}) {
 function stuckSnapshot(settings: Record<string, unknown> = {}) {
   const s: any = snapshot(false, settings)
   s.decide.items = []
-  s.needs = 1
   s.settings.stuckAfter = 20
   const [lead, sales] = s.bots
   lead.astronauts.forEach((a: any, i: number) => Object.assign(a, { progressAt: now - (42 - i * 4) * 60_000, label: ['Nightly evals run', 'Index rebuild'][i] }))
@@ -67,14 +68,13 @@ function stuckSnapshot(settings: Record<string, unknown> = {}) {
   sales.astronauts.forEach((a: any, i: number) => Object.assign(a, { progressAt: now - (i === 0 ? 31 : 2) * 60_000, label: ['Search filters', 'Price table', 'Checkout form'][i] }))
   return s
 }
-// To-do beads (Designer's cards concept 2): Lead's evals worker 4 steps into 6, its index worker with no list; Sales operations' search
+// To-do beads (design cards concept 2): Lead's evals worker 4 steps into 6, its index worker with no list; Sales operations' search
 // filters worker on "Writing the tests" (3 of 5; growing: 2 more added 10 min in, dashed), its price table finished 2 min ago (finished:
 // the small win, green with a still star by Sales), its checkout form waiting on a step another bead holds.
 type TodoKind = 'rest' | 'hover' | 'growing' | 'finished'
 function todoSnapshot(kind: TodoKind, settings: Record<string, unknown> = {}) {
   const s: any = snapshot(false, settings)
   s.decide.items = []
-  s.needs = 1
   s.bots[1].state = 'working'
   s.bots[2].state = 'idle'
   const it = (n: number, text: string, state: string, more: Record<string, unknown> = {}) => ({ id: String(n), text, state, added: null, ...more })
@@ -93,7 +93,7 @@ function todoSnapshot(kind: TodoKind, settings: Record<string, unknown> = {}) {
   sales.astronauts[2].todo = list([it(1, 'Map the form fields', 'now'), it(2, 'Wire the submit', 'todo', { blockedOn: ['Map the form fields'] })])
   return s
 }
-// Everyone on the rim (Designer concept 2): 13 bots as in the Designer's mock. Sales operations is docked at home on Sales with three
+// Everyone on the rim (design concept 2): 13 bots as in the design mock. Sales operations is docked at home on Sales with three
 // workers out, Guide desk docked idle on Guide; the other 11 sit on the rim. Six need you, oldest first 19h, 13h, 7h, 4h, 2h and 48m, each
 // with an item in the drawer; Counter also has a worker out on Notes (parked there, its cable and the ring). Hover: Watch's card.
 // "Nothing needs you" (Orbit 1.3): the rim sky with every wait answered and the drawer empty
@@ -102,7 +102,6 @@ function calmSnapshot() {
   for (const b of s.bots) if (b.state === 'needs-you') Object.assign(b, { state: 'idle', asked: false })
   for (const p of s.planets) for (const m of p.moons) for (const a of m.agents) if (a.state === 'blocked' || a.state === 'waiting') a.state = 'working'
   s.decide = { ...s.decide, items: [] }
-  s.needs = 0
   return s
 }
 // the calm clock moved back: quiet for `quiet` min after `day` min of deciding (panel/score.js calm), then the scoreboard and dusk redrawn
@@ -127,44 +126,9 @@ function rimSnapshot() {
     ...['Desk', 'Keeper', 'Ops', 'Teacher', 'Medic'].map((n, i) => bot('i' + i, n, i % 2 ? 'satellite' : 'station', 'idle', (3 + i) * H))
   ]
   s.decide.items = waits.map(([id, name, , ago, ask], i) => ({ key: 'r' + i, botId: id, bot: name, number: 10 + i, title: 'An item of ' + name, since: now - ago, note: null, sent: {}, questions: [q(ask, ['Yes', 'No'], 0)] }))
-  s.needs = waits.length
   return s
 }
-// The store cover and screenshots (Orbit 1.4, 16:10 at 1600 x 1000): the rim sky with every name invented for the store, so none is
-// close to a real bot or project. Six bots wait on you (the amber ring; their items in the drawer), Ops works in its own chat in its rim
-// seat, Shop crew is docked at Shop with three workers carrying to-do beads (one finished: the small win), Bench has a worker out on
-// Notes. calm: every wait answered and the drawer empty, for "Nothing needs you".
-function storeSnapshot(calm = false) {
-  const s: any = rimSnapshot()
-  const planets: Record<string, string> = { 'Embedded reporting': 'Reports', Sales: 'Shop', Vault: 'Archive', Learning: 'Docs', Proof: 'Atlas' }
-  for (const p of s.planets) p.name = planets[p.name] ?? p.name
-  const bots: Record<string, string> = { 'Sales operations': 'Shop crew', 'Guide desk': 'Guidebook', Watch: 'Night shift', Maker: 'Lantern', Garden: 'Pruner', Counter: 'Bench', Desk: 'Inbox' }
-  for (const b of s.bots) {
-    b.name = bots[b.name] ?? b.name
-    for (const p of b.projects) p.name = planets[p.name] ?? p.name
-  }
-  const ops = s.bots.find((b: any) => b.name === 'Ops')
-  Object.assign(ops, { state: 'working', since: now - 7 * 60_000 })
-  const it = (n: number, text: string, state: string, more: Record<string, unknown> = {}) => ({ id: String(n), text, state, added: null, ...more })
-  const list = (items: unknown[], more: Record<string, unknown> = {}) => ({ source: 'beads', items, nowSince: now - 6 * 60_000, finishedAt: null, ...more })
-  const shop = s.bots.find((b: any) => b.name === 'Shop crew')
-  shop.astronauts[0].todo = list([it(1, 'Read the story and criteria', 'done'), it(2, 'Find the filter component', 'done'), it(3, 'Add the filters to the layout', 'done'), it(4, 'Writing the tests', 'now'), it(5, 'Run the tests', 'todo'), it(6, 'Fix lint in the filter class', 'todo', { added: now - 4 * 60_000 })])
-  shop.astronauts[1].todo = list([it(1, 'Pick the price rows', 'done'), it(2, 'Write the table', 'done'), it(3, 'Check the totals', 'done'), it(4, 'Write it up', 'done')], { nowSince: null, finishedAt: now - 2 * 60_000 })
-  shop.astronauts[2].todo = list([it(1, 'Map the form fields', 'now'), it(2, 'Wire the submit', 'todo', { blockedOn: ['Map the form fields'] })])
-  const bench = s.bots.find((b: any) => b.name === 'Bench')
-  bench.astronauts[0].todo = list([it(1, 'Baseline run', 'done'), it(2, 'Try variant A', 'done'), it(3, 'Try variant B', 'now'), it(4, 'Compare scores', 'todo')])
-  const titles = ['Rollback plan for the night deploy', 'Guide page headers', 'Meter in the status bar', 'Review queues', 'Stale branches', 'Bench model']
-  s.decide.items.forEach((d: any, i: number) => Object.assign(d, { bot: bots[d.bot] ?? d.bot, title: titles[i] }))
-  s.decide.items[0].questions[0] = q('Roll back the 02:10 deploy or hold?', ['Roll back', 'Hold'], 1)
-  s.decide.items[0].questions.push(q('Tell the on-call channel now?', ['Post now', 'After the call'], 0))
-  if (calm) {
-    for (const b of s.bots) if (b.state === 'needs-you') Object.assign(b, { state: 'idle', asked: false })
-    for (const p of s.planets) for (const m of p.moons) for (const a of m.agents) if (a.state === 'blocked' || a.state === 'waiting') a.state = 'working'
-    s.decide = { ...s.decide, items: [] }
-    s.needs = 0
-  }
-  return s
-}
+
 // A real hover on a rail row (the worker's card), at ms after load.
 const rowHoverScript = (label: string, ms: number) => `
 setTimeout(() => { const r = [...S.railRows.values()].find((x) => x.textContent.startsWith(${JSON.stringify(label)})); const b = r.getBoundingClientRect()
@@ -200,13 +164,19 @@ function awayCard(folded: boolean) {
   }
 }
 
+// realSky with every time moved to now, so the clocks on the labels read as in the test
+function layoutSnapshot(size: 'small' | 'default' | 'large') {
+  const shift = now - LAYOUT_NOW
+  return JSON.parse(JSON.stringify(realSky(size)), (k, v) => ((k === 'since' || k === 'lastActivityAt') && typeof v === 'number' ? v + shift : v))
+}
+
 function page(snap: unknown, open: boolean, outside = false, hold: unknown = null, gear = false, script = '', away: unknown = null): string {
   const html = readFileSync(join(ROOT, 'panel', 'index.html'), 'utf8')
   const stub = `<script>
 window.orca = { plugin: {
   on() {},
   async request(n) {
-    if (n === 'orbit.snapshot') return ${JSON.stringify(snap)}
+    if (n === 'orbit.snapshot') return ${JSON.stringify(withNeeds(snap))}
     if (n === 'orbit.motion.get') return { motion: 'reduced' }
     if (n === 'orbit.hover.get') return { hold: ${JSON.stringify(hold)} }
     if (n === 'orbit.seen') return { away: ${JSON.stringify(away)} }
@@ -227,7 +197,7 @@ ${script}
 
 mkdirSync(OUT, { recursive: true })
 // stuck: the stuck-workers sky (stuckSnapshot); script: more stub lines (stuckScript)
-type Extra = { settings?: Record<string, unknown>; hold?: unknown; gear?: boolean; stuck?: boolean; script?: string; away?: 'open' | 'folded'; todo?: TodoKind; rim?: boolean; calm?: boolean; store?: 'sky' | 'calm' }
+type Extra = { settings?: Record<string, unknown>; hold?: unknown; gear?: boolean; stuck?: boolean; script?: string; away?: 'open' | 'folded'; todo?: TodoKind; rim?: boolean; calm?: boolean; layout?: 'small' | 'default' | 'large' }
 const HUB = { name: 'Hub' } // the hover card held on a planet
 const shots: Array<[string, number, number, boolean, boolean, boolean?, Extra?]> = [
   ['drawer-closed-1110', 1110, 900, false, false],
@@ -280,19 +250,19 @@ const shots: Array<[string, number, number, boolean, boolean, boolean?, Extra?]>
   ['rim-hover-1920', 1920, 1080, false, false, false, { rim: true, hold: { name: 'Watch' } }],
   ['rim-rest-800', 800, 1000, false, false, false, { rim: true }],
   ['rim-hover-800', 800, 1000, false, false, false, { rim: true, hold: { name: 'Watch' } }],
-  // the store (16:10, 1600 x 1000; saved to assets/*.jpg as JPEG, see DEVELOP.md): the cover with the drawer open, the rim and its amber rings
-  // with the oldest wait's card held, a rail row's to-do card, a pick in its undo window, and "Nothing needs you"
-  ['store-cover', 1600, 1000, true, false, false, { store: 'sky' }],
-  ['store-rim', 1600, 1000, false, false, false, { store: 'sky', hold: { name: 'Night shift' } }],
-  ['store-todo', 1600, 1000, false, false, false, { store: 'sky', script: rowHoverScript('Search filters', 1300) }],
-  ['store-decide', 1600, 1000, true, false, false, { store: 'sky', script: pickScript('Hold', 1100) }],
-  ['store-calm', 1600, 1000, false, false, false, { store: 'calm', script: calmScript(12, 50) }]
+  // the layout pass's real sky (test/helpers/layout-sky.ts: 13 projects, 15 bots with 10 that need you), as test/layout-overlap.test.ts
+  ['layout-rest-1920', 1920, 1080, false, false, false, { layout: 'default' }],
+  ['layout-rest-800', 800, 1000, false, false, false, { layout: 'default' }],
+  ['layout-large-1920', 1920, 1080, false, false, false, { layout: 'large' }],
+  ['layout-large-800', 800, 1000, false, false, false, { layout: 'large' }],
+  ['layout-hover-800', 800, 1000, false, false, false, { layout: 'default', hold: { name: 'Hub' } }],
+  ['layout-drawer-1920', 1920, 1080, true, false, false, { layout: 'default' }]
 ]
 const only = process.argv[3] // a name prefix: only those shots
 for (const [name, w, h, open, sent, outside, extra] of shots) {
   if (only && !name.startsWith(only)) continue
   const file = join(OUT, name + '.html')
-  const snap = extra?.store ? storeSnapshot(extra.store === 'calm') : extra?.calm ? calmSnapshot() : extra?.rim ? rimSnapshot() : extra?.todo ? todoSnapshot(extra.todo, extra.settings) : extra?.stuck ? stuckSnapshot(extra.settings) : snapshot(sent, extra?.settings)
+  const snap = extra?.layout ? layoutSnapshot(extra.layout) : extra?.calm ? calmSnapshot() : extra?.rim ? rimSnapshot() : extra?.todo ? todoSnapshot(extra.todo, extra.settings) : extra?.stuck ? stuckSnapshot(extra.settings) : snapshot(sent, extra?.settings)
   writeFileSync(file, page(snap, open, outside, extra?.hold ?? null, extra?.gear === true, extra?.script ?? '', extra?.away ? awayCard(extra.away === 'folded') : null))
   const png = join(OUT, name + '.png')
   // Headless Chrome now and then captures before the canvas has drawn (an empty sky, a third of the bytes): try again, up to 12 times.

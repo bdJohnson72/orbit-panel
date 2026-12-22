@@ -75,7 +75,7 @@ test('the rail: one card per busy project, one row per worker at its own spot; a
   assert.deepEqual(rows.map((r) => r[0]).sort(), ['l1', 'l2', 's1', 's2', 's3'])
   const spots = rows.map((r) => r[2] + '@' + r[1])
   assert.equal(new Set(spots).size, spots.length, `two rows share a spot: ${spots}`)
-  assert.match(p.run(`$('status').textContent`), /5 workers out/)
+  assert.match(p.run(`$('sr').textContent`), /5 workers out/)
   p.run(`S.railRows.get('s2').fire('click', {})`)
   await new Promise((r) => setImmediate(r))
   assert.deepEqual(JSON.parse(JSON.stringify(p.posted.filter(([n]) => n === 'orbit.focus').pop())), ['orbit.focus', { terminalId: 'term-s2' }])
@@ -123,7 +123,7 @@ test('bad control: a rail that only says "no terminal pane" for a worker with no
 })
 
 test('bad control: rows laid out without their index land on one spot (caught)', async () => {
-  const p = await sky(...BIG, edit('rail.js', 'y: y + CARD_HEAD + i * ROW_H', 'y: y + CARD_HEAD'))
+  const p = await sky(...BIG, edit('rail.js', 'at += h', 'at += 0'))
   const spots = (json(p, `[...S.railRows.values()].map(el => el.dataset.card + '@' + el.style.top)`) as string[])
   assert.ok(new Set(spots).size < spots.length)
 })
@@ -156,7 +156,7 @@ test('a busy planet keeps its own agents on the side away from the bot cable (2 
   assert.ok(closest(p) > Math.PI / 2, `${closest(p)}`)
 })
 test('bad control: agents left on their orbit wander under the cable', async () => {
-  const p = await sky(...BIG, edit('orbit.js', 'if (away.size) awayFromCables(away)', ''))
+  const p = await sky(...BIG, edit('orbit.js', 'if (away.has(b.parent.id)) {', 'if (false) {'))
   assert.ok(closest(p) < Math.PI / 2)
 })
 
@@ -179,7 +179,7 @@ test('sidebar (440 px): the rail waits behind a toggle that names the count, and
 
 test('the legend names workers, agents and subagent moons in words', () => {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
-  const t = (/<footer id="legend">([\s\S]*?)<\/footer>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, ' ')
+  const t = (/<footer id="legend"[^>]*>([\s\S]*?)<\/footer>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, ' ')
   for (const w of ['agent', 'subagent moon', 'worker', 'away from home', 'bound to']) assert.ok(t.includes(w), `${w} in ${t}`)
 })
 
@@ -189,7 +189,7 @@ test('no large soft glow stars in the sky (they read as moons at this size)', as
 })
 
 // The first real shot (2026-12-18, 1599 px): a parked bot sat so close to its planet that the cable was a stub and its badge sat on the
-// bot's hub, touching the planet. The badge sits on the bot's busy ring where the cable leaves it (the Designer's mock), and bare cable
+// bot's hub, touching the planet. The badge sits on the bot's busy ring where the cable leaves it (the design mock), and bare cable
 // shows between the badge and the planet.
 async function badgeFaults(w: number, h: number, mutate?: Mutate): Promise<{ onPlanet: number; offRing: number }> {
   const p = await sky(w, h, mutate)
@@ -214,11 +214,11 @@ test('a cable badge sits on its bot ring, with bare cable between it and the pla
     assert.ok(f.onPlanet <= 0 && f.offRing < 1e-6, `${w}: ${JSON.stringify(f)}`)
   }
 })
-test('bad controls: the old room (an astronaut height) runs the badge into the planet; a badge half way along leaves the ring', async () => {
-  assert.ok((await badgeFaults(...BIG, edit('orbit.js', CABLE_ROOM, 'return OrbitBots.ASTRO_OUT + (ASTRO_PX * 1.2) / u'))).onPlanet > 0)
+// The old room (an astronaut height) no longer runs a badge into its planet whatever else: the layout pass (layout.js) keeps the bot's
+// wings and ring, and its badge, off every planet (test/layout-overlap.test.ts holds that, with its bad controls).
+test('bad control: a badge half way along the cable leaves the ring', async () => {
   assert.ok((await badgeFaults(...BIG, edit('orbit.js', 'bx: ox + ux * ring, by: oy + uy * ring', 'bx: (hx + ex) / 2, by: (hy + ey) / 2'))).offRing > 1)
 })
-const CABLE_ROOM = 'return Math.max(OrbitBots.ASTRO_OUT + (ASTRO_PX * 1.2) / u, need - p.size - b.hit0 * scale)'
 
 // ---------------------------------------------------------------- a quiet sky with no bots
 

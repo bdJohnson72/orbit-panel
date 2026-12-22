@@ -1,9 +1,10 @@
-// To-do beads in the real panel (helpers/panel-vm.ts; Designer's cards concept 2 with concept 3's timing, picked 2026-12-19). A worker's
+// To-do beads in the real panel (helpers/panel-vm.ts; design cards concept 2 with concept 3's timing, picked 2026-12-19). A worker's
 // rail row shows one bead per to-do (filled done, ringed now, empty to go, dashed added later), the current step's words and "3 done ·
-// 4 to go"; with no list it says "no to-do list" and draws no beads. Its hover card folds the done steps into "✓ 3 done ▸" and gives
+// 4 to go"; with no list the row has no second line and is shorter. Its hover card folds the done steps into "✓ 3 done ▸" and gives
 // the current step's time ("since 10:19 · 6m"). A finished list is a small win: soft green "all done" and one still star by the planet,
 // both folding after 10 minutes. Each rule has a bad control.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { cluttered } from './helpers/cluttered.ts'
@@ -56,15 +57,31 @@ test('a row with a list: one bead per to-do in order, the current step\'s words,
   assert.equal(find(row(p, 's1'), 'count').textContent, '3 done · 2 to go')
 })
 
-test('a row with no list says "no to-do list" and draws no beads at all', async () => {
+test('a worker with no list has a row with no second line, a shorter one, and its card says nothing of a list', async () => {
   const p = await load(sky())
   assert.equal(find(row(p, 's2'), 'beads'), null)
-  assert.equal(find(row(p, 's2'), 'todo-none').textContent, 'no to-do list')
+  assert.equal(find(row(p, 's2'), 'todo-line'), null)
+  assert.match(row(p, 's2').className, /\bplain\b/)
+  assert.doesNotMatch(row(p, 's1').className, /\bplain\b/)
+  const h = p.run(`JSON.stringify(Object.fromEntries(OrbitRail.layout(S.rail, {}).cards.flatMap((c) => c.rows.map((r) => [r.id, r.h]))))`)
+  const by = JSON.parse(h)
+  assert.ok(by.s2 < by.s1, h)
+  row(p, 's2').fire('mouseenter', {})
+  assert.doesNotMatch(p.run(`$('card').innerHTML`), /to-do list|todo-card/)
 })
 
 test('bad control: a row that draws its bead bar with no list (an empty bar) is caught', async () => {
-  const p = await load(sky(), edit('orbit.js', "line.appendChild(span('todo-none', 'no to-do list'))", "line.appendChild(span('beads')); line.appendChild(span('todo-none', 'no to-do list'))"))
+  const p = await load(sky(), edit('orbit.js', 'if (v) row.appendChild(todoLine(v))', "if (true) row.appendChild(todoLine(v || { beads: [], items: [], more: 0, done: 0, left: 0 }))"))
   assert.notEqual(find(row(p, 's2'), 'beads'), null)
+})
+
+test('a grown list says nothing about itself: the card keeps its click hint, and the rail has no standing hint', async () => {
+  const p = await load(sky(GROWN))
+  row(p, 's1').fire('mouseenter', {})
+  const html = p.run(`$('card').innerHTML`)
+  assert.doesNotMatch(html, /The list grew/)
+  assert.match(html, /Click to /)
+  assert.match(readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8'), /<p id="rail-note" class="rail-note"><\/p>/)
 })
 
 test('a grown list adds dashed beads at the end; every done bead keeps its place and the count only counts up', async () => {
@@ -131,17 +148,20 @@ test('a finished list is a small win: soft green "all done" and one still star b
   assert.equal(p.run('S.stars.length'), 0)
 })
 
-test('the star is still: no twinkle and no drift of its own (the same place by its planet, size and brightness at any clock), under still sky too', async () => {
+test('the star is still: no twinkle and no drift of its own (by its planet, the same size and brightness at any clock), under still sky too', async () => {
   for (const reduced of [false, true]) {
     const p = await load(sky(), undefined, { reduced })
     const at = (t: number) => {
       p.frame(t)
-      return p.run('JSON.stringify(S.starAt)')
+      return JSON.parse(p.run(`JSON.stringify(S.starAt.map((s) => ({ ...s, far: Math.hypot(s.dx, s.dy) - rpx(S.byId.get(s.planet).size) })))`))
     }
-    const first = at(10)
-    assert.notEqual(first, '[]')
-    assert.equal(at(50), first)
-    assert.equal(at(333), first)
+    const seen = [10, 10.4, 50, 120, 210, 333].map(at)
+    const [first] = seen
+    assert.equal(first.length, 1)
+    assert.deepEqual(seen[1], first, 'still between two frames')
+    for (const [s] of seen) assert.deepEqual([s.planet, s.sz, s.al, s.far < 36], [first[0].planet, first[0].sz, first[0].al, true], 'by its planet, the same size and brightness')
+    // it moves over only when a label or a bot comes to where it is
+    assert.ok(new Set(seen.map(([s]) => `${s.dx.toFixed(1)} ${s.dy.toFixed(1)}`)).size <= 3, JSON.stringify(seen))
   }
 })
 

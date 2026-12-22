@@ -1,6 +1,6 @@
 # Orbit and Orca mods: design goals and vocabulary
 
-_Designer and the plugin builder, 2026-12-19. This is the page to design and review against. (Copied into the repo 2026-12-19; the owner's name is left out of the shipped copy.) The owner's goal: agentic engineering that is fun, relaxing, not stressful and playful, so that by 2 pm he isn't fried._
+_By the designer and the plugin builder, 2026-12-19. This is the page to design and review against. (Copied into the repo 2026-12-19; the owner's name is left out of the shipped copy.) The owner's goal: agentic engineering that is fun, relaxing, not stressful and playful, so that by 2 pm he isn't fried._
 
 ## Goals (outcomes the owner can feel)
 
@@ -43,14 +43,14 @@ Play:
 
 ## Where bots sit: everyone on the rim (2026-12-20)
 
-_Designer concept 2, picked by the owner 2026-12-20. It reverses round 3 C (2026-12-16), which put every unbound bot that needs him in a clearing in the middle of the sky._
+_Design concept 2, picked by the owner 2026-12-20. It reverses round 3 C (2026-12-16), which put every unbound bot that needs him in a clearing in the middle of the sky._
 
 - **Why it changed:** round 3 C was picked before the edge tab and the drawer existed. Once they did, the centre was a second needs-you surface (against **one voice**), and six or more waiting bots, each with a pill, piled up there and reshuffled the sky every time one started or stopped waiting (against **still sky** and **glance**).
 - **The rim:** every unbound bot has one seat on the outer ring, evenly spaced, at three quarters of the old rim size, with no label. All seats turn together, so they stay evenly spaced. 15 bots with 10 waiting fit at 1920 and at 800 px with none touching.
 - **Needing him never moves a bot.** A waiting bot keeps its seat, its dock (a bound bot) or its park by its workers' planet (it keeps its cable too), and gets the steady amber ring with a small dot. The middle of the sky stays empty.
 - **Working never moves a bot either (2026-12-21).** A bot working in its own chat, with no worker out, keeps its rim seat with the working ring and label; it no longer drifts to a small ring round the middle. Only workers out (parked) or a bound project (docked) take a bot off the rim.
 - **No needs-you pills anywhere.** The edge tab's count and the drawer carry the words; the sky carries only the rings (**earned colour**, **glance**).
-- **Hover, then click.** Hovering a waiting bot shows one card: its name, "needs you · 19h 17m", its question, "not bound to a project · idle since 09:02" (or its project), and "click: open it in the drawer". A click opens that item in the drawer and he stays in Orbit (**stay where you are**). A bot with nothing in the drawer still opens its chat.
+- **Hover, then click.** Hovering a waiting bot shows one card: its name, "5 waiting · oldest 19h 17m", its first questions (questions first since 1.5), "not bound to a project · idle since 09:02" (or its project), and "click: open it in the drawer". A click opens that item in the drawer and he stays in Orbit (**stay where you are**). A bot that asks with no item still opens its chat; since 1.5 it has a row in the drawer too, as every agent that waits does.
 - **The trade-off we accepted:** who waits is read from the rings or the drawer, not from one place in the sky.
 
 ## Next ideas (beyond the Later list)

@@ -67,20 +67,20 @@ function cli(opts: { show?: () => unknown; sendCode?: number; listDown?: boolean
   return { calls, items, sends: () => calls.filter((c) => c.args[0] === 'orchestration' && c.args[1] === 'send'), shows: () => calls.filter((c) => c.args[2] === 'show'), exec }
 }
 
-function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { store?: Map<string, unknown>; act?: Activate; now?: () => number } = {}) {
+function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { store?: Map<string, unknown>; act?: Activate; now?: () => number; agents?: unknown[] } = {}) {
   const store = o.store ?? new Map<string, unknown>()
   store.set('config', config)
   const handlers = new Map<string, (i: unknown) => Promise<any>>()
   const hostCalls: Array<[string, any]> = []
   const orca: any = {
     log: () => {},
-    storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, JSON.parse(JSON.stringify(v))) },
+    storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, JSON.parse(JSON.stringify(v))), delete: async (k: string) => void store.delete(k), keys: async () => [...store.keys()] },
     host: {
       call: async (m: string, p: any) => {
         hostCalls.push([m, p])
         if (m === 'project.list') return { projects: [{ id: 'p1', name: 'Garden', path: '/home/dev/garden', hidden: false }] }
-        if (m === 'workspace.list') return { workspaces: [] }
-        if (m === 'agents.list') return { agents: [] }
+        if (m === 'workspace.list') return { workspaces: o.agents ? [{ id: 'w1', name: 'main', path: '/home/dev/garden', projectId: 'p1', branch: 'main' }] : [] }
+        if (m === 'agents.list') return { agents: o.agents ?? [] }
         if (m === 'statusBar.update') return { ok: true }
         if (m === 'notifications.show') return { delivered: true }
         throw new Error(`unexpected host call ${m}`) // terminal.sendText included: the drawer never types into a terminal
@@ -106,6 +106,8 @@ test('the snapshot lists what waits, oldest first, with nothing sent yet', async
   const s = await boot({ bots: true }, cli()).ready()
   assert.deepEqual(s.decide.items.map((w: any) => [w.key, w.sent]), [[ATLAS_KEY, {}], [SAGE_KEY, {}]])
   assert.equal(s.decide.readOnly, false)
+  // each wait is in snapshot.needs too (src/needs.ts itemNeed), oldest first, so the header, scoreboard and calm line count it from one list
+  assert.deepEqual(s.needs.filter((n: any) => n.kind === 'item').map((n: any) => [n.id, n.reason, n.botId]), [[`item:${ATLAS_KEY}`, 'item', 'bot-atlas'], [`item:${SAGE_KEY}`, 'item', 'bot-sage']])
 })
 
 test('every bot, no opt-in: a click hands the choice to the bot and opens no chat (focus stays where it is)', async () => {
@@ -224,11 +226,11 @@ test('a failed send is not remembered, so the card offers it again (control: a g
   assert.deepEqual(s.decide.items.find((w: any) => w.key === SAGE_KEY).sent, {})
 })
 
-test('status bar: "Orbit · 2 to decide" while two wait', async () => {
+test('status bar: "Orbit · 2 waiting" while two wait', async () => {
   const o = boot({ bots: true }, cli())
   await o.ready()
   const last = o.hostCalls.filter(([m]) => m === 'statusBar.update').pop()
-  assert.deepEqual(last?.[1], { id: 'decide', text: 'Orbit · 2 to decide', tone: 'warning', tooltip: 'Waiting on you: Atlas · Garden guide pages; Sage · Lantern settings page' })
+  assert.deepEqual(last?.[1], { id: 'decide', text: 'Orbit · 2 waiting', tone: 'warning', tooltip: 'Waiting on you: Atlas: Garden guide pages; Sage: Lantern settings page' })
 })
 
 test('notifications: a wait that appears after the first look is told once, a minute later (control: the first look tells nothing)', async () => {
@@ -255,4 +257,26 @@ test('a source that stops answering is named in the snapshot (control: a working
   assert.equal((await boot({ bots: true }, cli()).ready()).sources.down, null)
   const s = await boot({ bots: true }, cli({ listDown: true })).ready()
   assert.match(s.sources.down, /Orca CLI not answering since \d\d:\d\d/)
+})
+
+test('status bar: agents that wait count too, with bots off and no panel open (control: none waits, the bar says only Orbit)', async () => {
+  const start = async (state: string) => {
+    const o = boot({ bots: false }, cli(), { agents: [{ terminalId: 't1', title: 'Planner', agent: 'claude', state, stateStartedAt: T0, sessionId: 's1' }] })
+    for (let i = 0; i < 600 && !o.hostCalls.some(([m]) => m === 'statusBar.update'); i++) await new Promise((r) => setTimeout(r, 50))
+    return o.hostCalls.filter(([m]) => m === 'statusBar.update').pop()?.[1]
+  }
+  assert.deepEqual(await start('blocked'), { id: 'decide', text: 'Orbit · 1 waiting', tone: 'warning', tooltip: 'Waiting on you: Planner · Garden' })
+  assert.equal((await start('working')).text, 'Orbit')
+})
+
+test('one count: a bot with an open item is one entry, and the status bar says the length of snapshot.needs', async () => {
+  const c = cli()
+  const o = boot({ bots: true, previewBots: { Sage: 'needs-you' } }, c)
+  const s = await o.ready()
+  assert.deepEqual(s.needs.map((n: any) => n.id), [`item:${ATLAS_KEY}`, `item:${SAGE_KEY}`])
+  c.items.Sage = [] // control: with its item gone, the bot's own ask is the entry
+  await o.call('orbit.decide.poll')
+  const t = await o.call('orbit.snapshot', { full: true })
+  assert.deepEqual(t.needs.map((n: any) => n.kind).sort(), ['bot', 'item'])
+  assert.equal(o.hostCalls.filter(([m]) => m === 'statusBar.update').pop()?.[1].text, `Orbit · ${t.needs.length} waiting`)
 })

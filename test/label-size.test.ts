@@ -101,9 +101,9 @@ const CASES: Array<[number, number, () => any]> = [
 test('large labels stay inside the panel: every shown planet name, at four panel sizes over 40 clocks', async () => {
   for (const [w, h, snap] of CASES) assert.deepEqual(await outside(w, h, withSize(snap(), 'large')), [], `${w}x${h}`)
 })
-test('bad control: a planet name that ignores the panel\'s top and bottom edges runs off it at large (caught)', async () => {
+test('bad control: labels placed with no panel edge (the layout pass told of none) run off it at large (caught)', async () => {
   let caught = 0
-  for (const [w, h, snap] of CASES) caught += (await outside(w, h, withSize(snap(), 'large'), edit('orbit.js', 'const inside = (r) => !!S.zoomId || (r[1] >= 0 && r[1] + r[3] <= H)', 'const inside = () => true'))).length
+  for (const [w, h, snap] of CASES) caught += (await outside(w, h, withSize(snap(), 'large'), edit('orbit.js', 'const lab = { panel: S.zoomId ? null : panel,', 'const lab = { panel: null,'))).length
   assert.ok(caught > 0)
 })
 

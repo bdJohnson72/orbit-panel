@@ -128,7 +128,7 @@ test('still sky: a finished worker\'s rail row says done (its class and text), w
   s.bots[1].astronauts[0].state = 'done'
   await p.snap(s)
   const row = JSON.parse(p.run(`JSON.stringify([S.railRows.get('s1').className, S.railRows.get('s1').children[2].textContent])`))
-  assert.deepEqual(row, ['rail-row done', 'done'])
+  assert.deepEqual(row, ['rail-row done plain', 'done'])
   draw(p, 1)
   assert.equal(draw(p, 40), draw(p, 45)) // (the bots' "working 4m" clocks read the wall clock, so stay within a minute)
 })

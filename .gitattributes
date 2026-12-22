@@ -1,1 +1,14 @@
 * -text
+
+# Never in a release (`git archive main`): the beads store and the agent files. test/archive-leak.test.ts
+.beads export-ignore
+.claude export-ignore
+.claude.local export-ignore
+.codex export-ignore
+.cursor export-ignore
+.agents export-ignore
+.gemini export-ignore
+CLAUDE.md export-ignore
+CLAUDE.local.md export-ignore
+AGENTS.md export-ignore
+GEMINI.md export-ignore

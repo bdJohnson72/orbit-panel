@@ -32,8 +32,8 @@ test('the chat count comes from the list: a bad number is zero, not NaN', () => 
 const ag = (state: string, stateStartedAt = NOW - 1000) => ({ state, stateStartedAt })
 
 test('liveOf: blocked or waiting is needs-you (control: the same agent working is working, done is idle)', () => {
-  assert.deepEqual(liveOf([{ agents: [ag('blocked', 5)] }]), { state: 'needs-you', since: 5 })
-  assert.deepEqual(liveOf([{ agents: [ag('waiting', 6)] }]), { state: 'needs-you', since: 6 })
+  assert.deepEqual(liveOf([{ agents: [ag('blocked', 5)] }]), { state: 'needs-you', since: 5, why: 'blocked' })
+  assert.deepEqual(liveOf([{ agents: [ag('waiting', 6)] }]), { state: 'needs-you', since: 6, why: 'waiting' })
   assert.deepEqual(liveOf([{ agents: [ag('working', 7)] }]), { state: 'working', since: 7 })
   assert.deepEqual(liveOf([{ agents: [ag('done', 8)] }]), { state: 'idle', since: null })
   assert.deepEqual(liveOf([]), { state: 'idle', since: null })

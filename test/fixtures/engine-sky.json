@@ -1,0 +1,43 @@
+{
+  "_about": "The engine fixture: one host and one orca CLI, invented, that dev/snapshot-fixture.ts runs the real src/worker.ts against. test/snapshot-fixture.test.ts pins what it gives, and the second screen's adapter test runs the same entry on this same file, so the second-screen tab is checked against the real engine, not a copy of it.",
+  "config": { "center": "Captain@control-room", "centerLabel": "Mission control", "sunRoots": [{ "prefix": "/home/dev/experiments-", "label": "Lab" }], "tilt": 30 },
+  "projects": [
+    { "id": "hub", "name": "Hub", "path": "/home/dev/work/control-room", "hidden": false },
+    { "id": "shop", "name": "Shop", "path": "/home/dev/work/shop", "hidden": false },
+    { "id": "lab", "name": "run-d1", "path": "/home/dev/experiments-2026-01-01/run-d1", "hidden": false },
+    { "id": "old", "name": "Old", "path": "/home/dev/work/old", "hidden": true }
+  ],
+  "workspaces": [
+    { "id": "w-hub", "name": "main", "path": "/home/dev/work/control-room", "projectId": "hub", "branch": "main" },
+    { "id": "w-shop", "name": "feature-x", "path": "/home/dev/trees/shop/feature-x", "projectId": "shop", "branch": "ABC-12_feature-x" },
+    { "id": "w-lab", "name": "main", "path": "/home/dev/experiments-2026-01-01/run-d1", "projectId": "lab", "branch": "main" },
+    { "id": "w-fix", "name": "fix-it", "path": "/home/dev/trees/shop/fix-it", "projectId": "shop", "branch": "fix-it" },
+    { "id": "folder:mail", "name": "Mail Watch", "path": "/home/dev/.orca/bots/mail-watch", "kind": "folder", "status": { "state": "idle", "unread": true } },
+    { "id": "folder:notes", "name": "Notes", "path": "/home/dev/.orca/bots/notes", "kind": "folder", "status": { "state": "idle", "unread": false } }
+  ],
+  "agentsBy": {
+    "w-hub": [{ "terminalId": "t-cap", "title": "Captain", "agent": "claude", "state": "working", "ago": 60000, "sessionId": "s-cap" }],
+    "w-shop": [{ "terminalId": "t-1", "title": "Testing · ABC-12", "agent": "claude", "state": "blocked", "ago": 120000, "sessionId": "s-1" }],
+    "w-lab": [{ "terminalId": "t-2", "title": "trial", "agent": "claude", "state": "working", "ago": 30000, "sessionId": "s-2" }],
+    "w-fix": [{ "terminalId": "t-3", "title": "fix the page", "agent": "claude", "state": "working", "ago": 20000, "sessionId": "s-3" }],
+    "folder:mail": [{ "terminalId": null, "title": "Mail Watch", "agent": "claude", "state": "done", "ago": 5000, "sessionId": "s-mail" }],
+    "folder:notes": [{ "terminalId": null, "title": "Notes", "agent": "codex", "state": "done", "ago": 5000, "sessionId": "s-notes" }]
+  },
+  "cli": {
+    "bot list": { "bots": [
+      { "id": "b1", "name": "Mail Watch", "agent": "claude", "paused": false, "specialty": "Watches the mail.", "chats": { "count": 12, "home": true } },
+      { "id": "b2", "name": "Notes", "agent": "codex", "paused": false, "specialty": "Takes notes.", "chats": { "count": 1, "home": true } }
+    ], "unreachable": [] },
+    "bot chats --bot Mail Watch": { "bot": "Mail Watch", "chats": [{ "id": "home-1", "title": "Home", "lastActivityAt": -5000, "home": true, "closed": false }] },
+    "bot chats --bot Notes": { "bot": "Notes", "chats": [{ "id": "home-2", "title": "Home", "lastActivityAt": -9000, "home": true, "closed": false }] },
+    "agent read home-1": { "state": "idle", "entries": [{ "kind": "message", "role": "user", "text": "check the inbox" }, { "kind": "message", "role": "assistant", "text": "Two new invoices. Shall I file them?" }] },
+    "agent read home-2": { "state": "idle", "entries": [{ "kind": "message", "role": "assistant", "text": "Should I tidy the notes?" }] },
+    "bot item list --bot Mail Watch": { "items": [
+      { "uid": "u-7", "number": 7, "title": "Fix the page", "status": "in_progress", "question": null, "links": [{ "kind": "dispatch", "ref": "ctx_fix", "title": "fix the page", "startedAt": -120000, "settledAt": null, "state": "running" }] },
+      { "uid": "u-8", "number": 8, "title": "Pay the invoices", "status": "needs_you", "lastActivityAt": -600000, "question": { "eventId": "e9", "decisions": [{ "question": "Pay both now?", "replies": [{ "label": "Now", "recommended": true }, { "label": "Friday" }] }] } }
+    ] },
+    "bot item list --bot Notes": { "items": [] },
+    "orchestration worker-list": { "workers": [{ "dispatchId": "ctx_fix", "liveness": "live", "workspace": "w-fix" }] }
+  },
+  "bots": { "mail-watch": { "id": "b1", "skillProjects": ["shop"] } }
+}

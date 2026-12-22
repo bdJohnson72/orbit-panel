@@ -2,3 +2,10 @@ node_modules/
 .orca/
 shots/
 test/*.local.txt
+
+# a checkout's own scratch: never shipped, never scanned
+/handoff.md
+.claude.local/
+
+# Beads: the lock bd leaves beside .beads/ (its other machine files are in .beads/.gitignore)
+/.beads.gate.lock*

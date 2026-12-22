@@ -15,7 +15,7 @@ const withBots = (states: string[], settings: Record<string, unknown> = {}) => {
   return s
 }
 async function texts(snap: unknown) {
-  const p = await loadPanel({ w: 360, h: 640 })
+  const p = await loadPanel({ w: 832, h: 954 }) // room for the whole label (a narrow sky may cut it to the name: test/edges.test.ts)
   await p.snap(snap)
   p.log.length = 0
   p.frame(40)

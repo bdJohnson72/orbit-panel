@@ -2,36 +2,36 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
   "homepage": "https://github.com/bdJohnson72/orbit-panel",
-  "description": "A calm night-sky view of your Orca agents: a planet per project, a dot per agent, an optional sun in the middle. Anything waiting on you pulses amber.",
+  "description": "A calm sky of your Orca agents, by night or by day: a planet per project, a dot per agent, and amber on anything that waits on you. Answer your bots, see who is out working and count what got done.",
   "cover": {
     "path": "assets/cover.jpg",
-    "alt": "Orbit 1.4: the decide-now drawer open, bots on the rim with amber rings on those that wait on you, and the Out working rail with to-do beads"
+    "alt": "Orbit at night: planets are projects, the lights round them agents, amber rings mark three bots waiting for an answer, and a rail lists who is out working"
   },
   "screenshots": [
     {
+      "path": "assets/light.jpg",
+      "alt": "The light sky, with the same planets, bots and rail on a pale blue day",
+      "caption": "Day or night: the sky follows Orca's theme, or holds the one you choose"
+    },
+    {
       "path": "assets/decide.jpg",
-      "alt": "The decide-now drawer: the oldest wait as a full card with Hold picked and an undo link, and one-line rows for the other five waits",
-      "caption": "Decide now: pick, undo for 6 seconds, and stay where you are"
+      "alt": "The decide drawer open: Hold is picked for the oldest question, with an undo link, and two more bots wait below",
+      "caption": "Decide: pick, undo for 6 seconds, and stay where you are"
+    },
+    {
+      "path": "assets/history.jpg",
+      "alt": "The sun's card and the foot of the rail both say 12 finished today, 340 since Nov 3",
+      "caption": "What got done, counted across restarts and kept on your computer"
     },
     {
       "path": "assets/todo.jpg",
-      "alt": "A worker row hovered in the Out working rail: its card shows the to-do beads, 3 done folded, the current step with its time and the steps to go",
-      "caption": "To-do beads on each worker's rail row"
-    },
-    {
-      "path": "assets/rim.jpg",
-      "alt": "Every bot keeps its seat on the outer rim; six that wait on you wear a steady amber ring, and one card is held open with its question",
-      "caption": "Everyone on the rim: waiting on you or working never moves a bot"
-    },
-    {
-      "path": "assets/calm.jpg",
-      "alt": "The sky with every wait answered: the scoreboard says Nothing needs you · 12m and no amber ring is left",
-      "caption": "Nothing needs you: after 10 quiet minutes the scoreboard says so"
+      "alt": "A worker's card: three steps done, the current step with its time, and the steps to go",
+      "caption": "Each worker's to-do list, in the rail and on its card"
     }
   ],
   "engines": { "orca": ">=1.4.259" },

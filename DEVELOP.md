@@ -20,9 +20,30 @@ These are for working on Orbit itself. A person using Orbit never needs them, an
 
 ## Headless shots
 
-`node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (`decide-undo-1110`), a round from the keys and its small win (`decide-round-1110`, `decide-win-1110`), and stuck workers (the slack cable: `stuck-1920`, `stuck-800`, and `stuck-hover-*` with the scoreboard's stuck list open) and the away card (`away-open-*`, `away-folded-*`, five kinds of change and long names; `away-large-1920` at the large Label size). A second argument, a name prefix (`stuck`, `away`, `decide-`), takes only those shots. `stuck-large-1920` is the stuck sky at the large Label size. To-do beads: `todo-rest-*`, `todo-hover-*` (a row's card), `todo-growing-*` (two steps added, dashed) and `todo-finished-*` (the small win and its star) at 1920 and 800, and `todo-large-1920` (prefix `todo-`). Everyone on the rim (concept 2): `rim-rest-*` and `rim-hover-*` (the oldest wait's card held) at 1920 and 800, 13 bots with six that need you (prefix `rim-`). Nothing needs you: `calm-quiet-*` (the calm line after 12 min), `calm-dusk-*` (dusk after 2h 9m of deciding, with the calm line) at 1920 and 800, and `calm-dusk-waiting-1920` (dusk while bots still wait) (prefix `calm-`). Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again.
+`node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (`decide-undo-1110`), a round from the keys and its small win (`decide-round-1110`, `decide-win-1110`), and stuck workers (the slack cable: `stuck-1920`, `stuck-800`, and `stuck-hover-*` with the scoreboard's stuck list open) and the away card (`away-open-*`, `away-folded-*`, five kinds of change and long names; `away-large-1920` at the large Label size). A second argument, a name prefix (`stuck`, `away`, `decide-`), takes only those shots. `stuck-large-1920` is the stuck sky at the large Label size. To-do beads: `todo-rest-*`, `todo-hover-*` (a row's card), `todo-growing-*` (two steps added, dashed) and `todo-finished-*` (the small win and its star) at 1920 and 800, and `todo-large-1920` (prefix `todo-`). Everyone on the rim (concept 2): `rim-rest-*` and `rim-hover-*` (the oldest wait's card held) at 1920 and 800, 13 bots with six that need you (prefix `rim-`). The layout pass's real sky (13 projects, 15 bots with 10 that need you, as `test/layout-overlap.test.ts`): `layout-rest-*` and `layout-large-*` at 1920 and 800, `layout-hover-800` (a card held on Hub) and `layout-drawer-1920` (prefix `layout-`). Nothing needs you: `calm-quiet-*` (the calm line after 12 min), `calm-dusk-*` (dusk after 2h 9m of deciding, with the calm line) at 1920 and 800, and `calm-dusk-waiting-1920` (dusk while bots still wait) (prefix `calm-`). Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again.
 
-Store images: `node --experimental-strip-types dev/headless-shot.ts "<chrome>" store-` writes `shots/store-cover.png`, `store-decide`, `store-todo`, `store-rim` and `store-calm` at 1600 x 1000 (16:10) from `storeSnapshot`, whose every bot and project name is invented for the store (none close to a real bot). Turn each into the shipped JPEG with `sips -s format jpeg -s formatOptions 85 shots/store-<name>.png --out assets/<name>.jpg`. The manifest's `cover` and `screenshots` name them; `test/cover.test.ts` checks every one is 16:10, at least 800 x 500 for the cover (at most 1 MB) and 1280 x 800 for a screenshot (at most 1.5 MB), because `orca plugin validate` does not check the ratio. Look at each image before you ship it.
+## Store images and the recording
+
+`dev/store.ts` draws both from the real panel with an invented sky and a held clock. Every bot, project and task name in it is made up for the store; keep it that way.
+
+```sh
+node --experimental-strip-types dev/store.ts stills --out shots/store    # cover, light, decide, history, todo: 1600 x 1000 PNG
+for n in cover light decide history todo; do sips -s format jpeg -s formatOptions 85 shots/store/$n.png --out assets/$n.jpg; done
+node --experimental-strip-types dev/store.ts video --out <a folder outside this repo>    # orbit.mp4 (1920 x 1080, 15 s) and orbit-still.png; needs ffmpeg
+```
+
+The manifest's `cover` and `screenshots` name the images; `test/cover.test.ts` checks every one is 16:10, at least 800 x 500 for the cover (at most 1 MB) and 1280 x 800 for a screenshot (at most 1.5 MB), because `orca plugin validate` does not check the ratio. Look at each image at full size before you ship it. The recording is for posts and never ships in the plugin.
+
+## Both skies in one Chrome
+
+`node --experimental-strip-types dev/sky-lab.ts <what>` runs the real panel in one headless Chrome (CDP) with invented data and a held clock, so two runs draw the same pixels; `--panel <dir>` points it at another copy (`git archive main panel | tar -x -C <dir>`) for a before and after.
+
+- `shots [--out <dir>] [--only <prefix>]`: every surface in both skies at 1600, 800 and 440 px (about 60 PNGs in half a minute).
+- `contrast`: every text node's ratio on what is behind it, over the drawn backdrop's own darkest and lightest pixels; exits 1 under 4.5. `test/skies.test.ts` checks the same from the colour tables alone, and covers the canvas's words and marks.
+- `header`: the header's controls from 360 to 800 px, with full counts, the calm line and the zoom's way back; exits 1 when one is cut or cannot be clicked.
+- `perf [--seconds n]`: frame time in light against dark on the crowded sky, one page changing sky every few frames.
+
+A new colour goes in `panel/skies.js` as a [dark, light] pair and into the test's table of where it lies.
 
 ## Decide now: a click never moves focus
 
@@ -32,14 +53,59 @@ Undo over ask: a pick waits `DECIDE_GRACE_MS` (6000, `panel/orbit.js`) before `o
 
 A round: `decideKey` in `panel/orbit.js` takes 1-9, → / Enter and ← only while the drawer is open (Enter on a focused button stays the button's). The small win folds after `DECIDE_WIN_MS` (8000). `test/decide-round.test.ts`; its bad control is a key (Enter) that also opens the focused bot's chat. Headless shots: `decide-undo-1110`, `decide-round-1110` and `decide-win-1110` (prefix `decide-`).
 
+## The history: `src/history.ts` and `src/finishes.ts`
+
+`src/finishes.ts` decides who finished and which sightings are one finish (its header has the rules and the gaps); `src/history.ts` keeps the record (its header has the stored keys and the safety rules). The worker feeds both from every build and every bot poll. Neither throws at its caller.
+
+- **To read it** (the constellation, the comet): `history.day('2026-12-22')` is that local day's finishes, oldest first, `{ id, at, outcome, title, project: { id, name }, bot: { id, name } }`, for the last `DETAIL_DAYS` (30) days; `history.counts()` is `[done, failed]` per day for `COUNT_DAYS`; `history.summary()` has the lifetime count, and `history.record()` returns the finishes that were new. The panel asks `orbit.history.get` (`{ "day": "2026-12-22" }` for the items); the snapshot carries only the summary, as `history`.
+- **To clear it**: `orbit.history.clear` with `{ "confirm": true }`.
+- **To change the stored shape**: raise `VERSION` and add the step from the old one to `STEPS`; a day's value has the same version, so step those in `readDay` too. A record with a higher version than the code is left alone.
+- **Orca's limits** (read from the app's own code 2026-12-22, the CLI and typings do not say): 262,144 bytes of JSON a value, 5,242,880 bytes for the whole file as written (indented, so an array of objects costs far more than its JSON), 1024 keys; every `set` rewrites the file. `test/helpers/orca-store.ts` refuses what Orca refuses. A year of 100 finishes a day (an illustrative load) with the longest titles comes to about 485 KB, 14 KB for the biggest value (`test/history.test.ts` prints it).
+- **What storage cannot protect**: Orca reads a `storage.json` that is not valid JSON as empty, so the next write of any key replaces all of it, settings too. Orbit guards against a damaged value, a refused write and a store that cannot be read, not against that.
+
+## The live Orbit moves only when you deploy
+
+Orca reloads a development plugin, panel and worker, on every file change in its folder (`orca plugin dev load --help`), and a reload loses the person's place: an open drawer, a card, a scroll. So the folder Orca loads is not the main checkout, which changes all day: every merge, and every `bd` call, even `bd list --readonly`, writes the beads store in `.beads/` there. Orbit's own worker runs that read for each agent in an Orbit worktree (`src/sources.ts` beadsAdapter), so a panel loaded from the main checkout reloaded itself about once a second (2026-12-21: `orca plugin list --json` gave `devChangeCount` 22433 and +145 in 30 idle seconds; a scratch copy reloaded and restarted its worker on each write to `.beads/`, and not on a write to `.orca/`).
+
+The live Orbit is its own checkout beside the main one, `<main checkout>-live` (or `ORBIT_LIVE`), a git worktree of this repo on a detached HEAD. It has the tracked files of `.beads/` but no database, so `bd` there, as in any worktree, uses the main checkout's store and writes nothing in the live folder. It moves only by `dev/deploy-live.sh`:
+
+```sh
+dev/deploy-live.sh            # fast-forward live to main (or a ref you name), then one `orca plugin dev reload` of it
+dev/deploy-live.sh --switch   # once: unload the main checkout, load live; exit 3 prints the fingerprint, then:
+dev/deploy-live.sh --switch --approve <fingerprint>
+```
+
+It refuses a live checkout with local changes and a ref that is not a fast-forward. `orca plugin dev reload <dir>` adds a folder Orca does not load yet, so the script reloads only after `--switch` has written `.orca/live-loaded` in the live checkout (`.orca/` is ignored by git and by Orca's watch). Merging to main no longer touches what Orca runs; deploy when you want the person to see it.
+
+A snapshot post never rebuilds the panel either: the rail and the decide drawer are patched (`panel/patch.js`), so a node that draws the same stays, with its focus, hover and scroll. `test/keep-place.test.ts` (bad controls: a patch that rebuilds, an `apply()` that drops a rail row's card) and, in real headless Chrome, `node --experimental-strip-types dev/snapshot-churn.ts` (opens the drawer, focuses a button, hovers a rail row, scrolls both, posts 20 snapshots; exits 1 when any of it was lost).
+
+## Release: `git archive main` is the public build
+
+A release is what `git archive main` unpacks, committed in the public repo: every tracked file but the ones `.gitattributes` marks `export-ignore`. Those are the beads store (`.beads/`) and the agent files (`CLAUDE.md`, `AGENTS.md`, `.claude/`), which carry names and addresses. **Never push this repo's own branches to the public one**: git history does not honour `export-ignore`. Everything else tracked here ships, so nothing else personal or optional-but-intrusive may be tracked.
+
+```sh
+dev/ci.sh                    # here, and again in the unpacked archive
+git archive main | tar -x -C <the public checkout, emptied of its tracked files>
+# then, in the public checkout, once that is committed:
+orca plugin inspect .        # the access it asks for: no terminal:send
+orca plugin release-entry .  # the releases entry for HEAD: run here it would hash the files that never ship
+```
+
+The catalog lists the newest `vX.Y.Z` tag of the public repo, so pushing the tag is what puts a release in the store. Push the commit first, let CI pass, then the tag.
+
+`test/archive-leak.test.ts` fails if `git archive HEAD` would ship a beads or agent file (bad control: the same files with no `export-ignore`). In an unpacked archive it checks the folder itself.
+
+`test/public-build.test.ts` holds the line: it fails if the manifest asks for `terminal:send`, or if `src/`, `panel/`, `dev/` or the manifest name terminal typing (`sendText`), the needs-you tray, its handlers (`orbit.answer`, `orbit.decisions`), its settings or its parser. Its bad control feeds it the tray's old lines and a manifest with `terminal:send` and checks they are caught. The one allowed mention is `GONE_KEYS` in `src/config.ts`, the list of old tray keys `mergeConfig` drops from a stored config.
+
+The needs-you tray (an agent's 🔴 `[a | b]` reply lines and a queue file, answered by typing into that agent's terminal) left Orbit on 2026-12-19. It lives on as a separate, local-only plugin with its own manifest and its own `terminal:send`, outside this repo; loading it never changes Orbit.
+
 ## CI
 
 `.github/workflows/ci.yml` runs `dev/ci.sh` on every branch push and pull request, on Ubuntu, with a read-only token, no secrets and actions pinned to commit SHAs. `dev/ci.sh` runs `orca plugin validate`, `tsc`, `orca plugin test` and `orca plugin check`, and needs `orca`, node 22.6 or newer and a global `typescript`.
 
-- **A skip fails CI**, because a skipped test leaves the suite green. One skip is allowed: the suite's tsc test skips on a fresh machine (`npx --no-install` looks only in npx's cache under HOME), and the script has run `tsc` itself by then.
-- **The personal-words check** needs `test/personal-words.local.txt`, which is untracked. Without it the generic rules still run and the script prints `SKIPPED: the personal-words check`; so run it on the machine that has the list before a release.
+- **A skip fails CI**, because a skipped test leaves the suite green. Two skips are allowed. The personal-words bad control skips when the machine has no list, and the script prints `SKIPPED: the personal-words check`; so run it on the machine that has the list before a release. The suite's tsc test skips on a fresh machine (`npx --no-install` looks only in npx's cache under HOME), and the script has run `tsc` itself by then.
 - **Orca comes from its own GitHub release**: the `.deb`, checked against a sha256 in the workflow and unpacked, not installed. The smaller server tarball has the CLI but not the plugin test kit or typings. To move to a newer Orca, change `ORCA_VERSION` and `ORCA_SHA256` together; `gh api repos/stablyai/orca/releases/tags/v<version> --jq '.assets[] | select(.name | endswith("_amd64.deb")) | .digest'` prints the hash.
-- **Not in CI**: the headless Chrome script (`dev/headless-shot.ts`), and anything that needs a running Orca app. CI also runs on Linux only.
+- **Not in CI**: the headless Chrome scripts (`dev/headless-shot.ts`, `dev/snapshot-churn.ts`), and anything that needs a running Orca app. CI also runs on Linux only.
 
 ### No private email address in the public repo
 
@@ -54,16 +120,10 @@ git config user.email '<id>+<login>@users.noreply.github.com'   # yours is at gi
 
 A contributor's commit with their own address fails too; ask them to use their noreply one. In a private source repo whose old commits carry an address, the full check fails by design: it is meant for what goes public.
 
-## Release: the tracked tree is the public build
+## Tests run the same in every checkout
 
-There is one Orbit repo and no strip step. Every file in git HEAD is what `orca plugin install` and `orca plugin release-entry .` hash and ship, so nothing personal or optional-but-intrusive may be tracked here. A release is: run the checks, commit, push, and print the catalog entry.
+A fresh clone or worktree runs `orca plugin validate . && orca plugin test . && orca plugin check .` exactly as the main checkout does, with nothing to copy in first:
 
-```sh
-orca plugin validate . && orca plugin test . && orca plugin check .
-orca plugin inspect .        # the access it asks for: no terminal:send
-orca plugin release-entry .  # the releases entry for HEAD (uncommitted changes are left out, with a note)
-```
-
-`test/public-build.test.ts` holds the line: it fails if the manifest asks for `terminal:send`, or if `src/`, `panel/`, `dev/` or the manifest name terminal typing (`sendText`), the needs-you tray, its handlers (`orbit.answer`, `orbit.decisions`), its settings or its parser. Its bad control feeds it the tray's old lines and a manifest with `terminal:send` and checks they are caught. The one allowed mention is `GONE_KEYS` in `src/config.ts`, the list of old tray keys `mergeConfig` drops from a stored config.
-
-The needs-you tray (an agent's 🔴 `[a | b]` reply lines and a queue file, answered by typing into that agent's terminal) left Orbit on 2026-12-19. It lives on as a separate, local-only plugin with its own manifest and its own `terminal:send`, outside this repo; loading it never changes Orbit. Before a release, put your own names and project words in `test/personal-words.local.txt` (untracked, one per line) so the personal-strings scan in `orca plugin test .` checks them too.
+- **Your personal words** (your names, project words, tools; one per line, case-insensitive) live outside the repo at `~/.config/orbit-panel/personal-words.txt` (`$XDG_CONFIG_HOME/orbit-panel/` when that is set), so every checkout on the machine scans with them. The old untracked `test/personal-words.local.txt` is read only when the machine file is missing. With neither, `test/no-personal-strings.test.ts` prints `no personal-words list (looked for ...)` and skips its list bad control, so a stranger's clone still passes on the generic rules.
+- **The scan reads what a commit could ship**: `git ls-files --cached --others --exclude-standard`, so tracked files and untracked ones git does not ignore. A checkout's own scratch (`handoff.md`, `.claude.local/`, anything in `.gitignore` or `.git/info/exclude`) is never scanned; a new file you have not yet added is. Its bad control builds a temp repo where the old folder walk reads the ignored scratch and the new scan does not.
+- **`.orca/`** is ignored by git, so tests that need it make it: `test/decide-worker.test.ts` creates `.orca/` for its mutated copies, and the tsc test in `test/worker.test.ts` runs `orca plugin types .` when `.orca/types/tsconfig.json` is missing (skipped, with the reason, when that cannot run).

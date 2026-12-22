@@ -106,7 +106,7 @@ export function choiceMessage(x: { number: number; title: string; prompt: string
  */
 export const sendArgs = (botId: string, number: number, subject: string): string[] => ['orchestration', 'send', '--from', 'orbit', '--to', `bot:${botId}`, '--item', String(number), '--type', 'handoff', '--subject', subject, '--body-file', '-']
 
-export const statusText = (n: number): string => (n > 0 ? `Orbit · ${n} to decide` : 'Orbit')
+export const statusText = (n: number): string => (n > 0 ? `Orbit · ${n} waiting` : 'Orbit')
 
 // ---------------------------------------------------------------- notifications
 // A new wait is held for a minute; every new wait that comes in that minute joins it, and they go out as one notification. A wait is told

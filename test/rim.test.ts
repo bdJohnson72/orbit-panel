@@ -1,4 +1,4 @@
-// Everyone on the rim (Designer concept 2, picked 2026-12-20; it reverses round 3 C's clearing). Every unbound bot keeps one seat on
+// Everyone on the rim (design concept 2, picked 2026-12-20; it reverses round 3 C's clearing). Every unbound bot keeps one seat on
 // the outer rim, evenly spaced, at three quarters of the old rim size and with no label. A bot that needs you stays in its seat and
 // gets the steady amber ring, so nothing moves into the centre and the sky never reshuffles. No needs-you pills anywhere: the edge tab
 // and the drawer carry the words. Hovering a bot that needs you shows one card; a click opens its item in the drawer and keeps you in
@@ -160,7 +160,7 @@ test('bad control: a label for every busy bot (today) puts a needs-you pill on t
   assert.ok(p.run(`[...S.botLabs.values()].some(L => /needs you/.test(L.txt))`))
 })
 
-test('a bound bot that needs you stays docked by its planet, with no pill: its plain gold name and the amber ring', async () => {
+test('a bound bot that needs you stays docked by its planet, with no pill: its plain name and the amber ring', async () => {
   const s = fifteen(10)
   s.bots[0].projects = [{ id: 'p-4', name: 'Notes', planet: 'p:p-4' }]
   const p = await loadPanel({ w: 1920, h: 1080, now: NOW })
@@ -182,12 +182,12 @@ async function withWaits(mutate?: Mutate, s = fifteen(10)) {
 const hhmm = (ms: number) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') }
 const cardText = (p: Panel) => String(p.run(`card.innerHTML`)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 
-test('hover a bot that needs you: one card with its name, "needs you · <age>", its question, "not bound to a project · idle since HH:MM", "click: open it in the drawer"', async () => {
+test('hover a bot that needs you: one card with its name, "1 waiting · <age>", its question, "not bound to a project · idle since HH:MM", "click: open it in the drawer"', async () => {
   const p = await withWaits()
   p.run(`holdHover({ name: 'Watch' })`)
   const t = cardText(p)
   assert.match(t, /^Watch /)
-  assert.ok(t.includes('needs you · 2h 5m'), t)
+  assert.ok(t.includes('1 waiting · 2h 0m'), t) // its item's age, as the drawer says it
   assert.ok(t.includes('Roll back the 02:10 deploy or hold?'), t)
   assert.ok(t.includes('not bound to a project · idle since ' + hhmm(NOW - 3 * 3_600_000)), t)
   assert.ok(t.includes('click: open it in the drawer'), t)

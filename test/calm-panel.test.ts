@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { cluttered } from './helpers/cluttered.ts'
+import { createRequire } from 'node:module'
 import { loadPanel, type Panel } from './helpers/panel-vm.ts'
+
+const { CSS } = createRequire(import.meta.url)('../panel/skies.js') as { CSS: Record<string, [string, string]> }
 
 const MIN = 60_000
 function sky(waiting: boolean) {
@@ -54,7 +57,8 @@ test('the calm line is grey words, no dot and no button: nothing to click, nothi
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   assert.match(html, /<span id="score-calm" class="score-calm" hidden><\/span>/)
   const css = readFileSync(new URL('../panel/orbit.css', import.meta.url), 'utf8')
-  assert.match(css, /\.score-calm \{[^}]*color: rgba\(196, 204, 228/)
+  assert.match(css, /\.score-calm \{[^}]*color: var\(--score-fg\)/)
+  assert.match(CSS['score-fg'][0], /^rgba\(196, 204, 228/)
   assert.doesNotMatch(css, /\.score-calm::before/)
 })
 
@@ -118,10 +122,12 @@ test('dusk on the page: one still layer over the sky that takes no clicks, warm 
   const css = readFileSync(new URL('../panel/orbit.css', import.meta.url), 'utf8')
   const rule = /\.dusk \{([^}]*)\}/.exec(css)?.[1] ?? ''
   assert.match(rule, /pointer-events: none/)
-  assert.match(rule, /linear-gradient\(to top, rgba\((\d+), (\d+), (\d+)/)
-  const [r, g, b] = /rgba\((\d+), (\d+), (\d+)/.exec(rule)!.slice(1).map(Number)
-  assert.ok(r > g && g > b, 'warm: ' + [r, g, b])
-  assert.ok(g < r * 0.7, 'rosier than the amber of waiting (255, 184, 92): ' + [r, g, b])
+  assert.match(rule, /linear-gradient\(to top, var\(--dusk-low\), var\(--dusk-mid\)/)
+  for (const v of [...CSS['dusk-low'], ...CSS['dusk-mid']]) {
+    const [r, g, b] = /rgba\((\d+), (\d+), (\d+)/.exec(v)!.slice(1).map(Number)
+    assert.ok(r > g && g > b, 'warm: ' + [r, g, b])
+    assert.ok(g < r * 0.7, 'rosier than the amber of waiting (255, 184, 92): ' + [r, g, b])
+  }
   assert.doesNotMatch(rule, /transition|animation/)
 })
 

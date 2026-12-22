@@ -1,13 +1,14 @@
-// An agent's own to-do list, for the to-do beads (Designer's cards concept 2, picked 2026-12-19): one bead per to-do on its rail row and
+// An agent's own to-do list, for the to-do beads (design cards concept 2, picked 2026-12-19): one bead per to-do on its rail row and
 // hover card. Pure: file facts go in, a small list comes out, so test/todos.test.ts runs it with no Orca and no clock. src/sources.ts
 // does the reads (claudeTasksAdapter).
 //
-// An optional adapter: Orbit installs nothing and turns nothing on. A source is a TodoAdapter; the worker asks each in turn for a
+// An optional adapter: Orbit installs nothing, and turns nothing on by itself (the gear has a switch for
+//  Claude's lists: claude-switch.ts). A source is a TodoAdapter; the worker asks each in turn for a
 // session's list and the first that has one wins. Today there is one:
 //   Claude Code's task files (read 2026-12-19, Claude Code 2.1.350): ~/.claude/tasks/<sessionId>/<n>.json, one small file per task,
 //   { id, subject, description, status, blocks, blockedBy }, status pending | in_progress | completed, plus a .lock. sessionId is
 //   agents.list's sessionId (Claude's own id, for chats too). The tools that write them (TaskCreate, TaskUpdate) are off by default on
-//   newer models; CLAUDE_CODE_ENABLE_TODO_TOOLS=1 turns them on. Without them the folder is never written and every row says "no to-do list".
+//   newer models; CLAUDE_CODE_ENABLE_TODO_TOOLS=1 turns them on. Without them the folder is never written and no row shows a list.
 //   Only the subject and status are kept: never the description, never the transcript.
 //   Each update rewrites the file (its birth time moves), so "added later" cannot come from the files alone: TodoMemory remembers, per
 //   session, the highest id when work began and when each later id was first seen. A restarted worker starts that memory again.

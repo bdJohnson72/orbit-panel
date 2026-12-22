@@ -16,6 +16,8 @@
 ;(function (root) {
   'use strict'
 
+  const Skies = typeof module !== 'undefined' && module.exports ? require('./skies.js') : root.OrbitSkies // now: the drawn sky
+
   const TAU = Math.PI * 2
   const LILAC = [190, 168, 250]
   const CYAN = [127, 220, 255]
@@ -137,6 +139,35 @@
     x.globalCompositeOperation = 'source-over'
   }
 
+  // Daylight's ground, over its blue: the nebulae become high cloud. rich (the scenery setting) adds the drawn-out wisps.
+  function daySky(x, w, h, rng, rich) {
+    const r = rng(77)
+    const s = Math.max(0.7, w / 900)
+    x.save()
+    for (const [fx, fy, k] of [[0.16, 0.8, 1], [0.85, 0.56, 1.1], [0.32, 0.1, 1.2], [0.6, 0.3, 0.6]]) {
+      x.filter = 'blur(' + Math.round(16 * s) + 'px)'
+      for (let i = 0; i < 16; i++) {
+        x.fillStyle = rgba([255, 255, 255], 0.16 + r() * 0.16)
+        x.beginPath()
+        x.ellipse(fx * w + (r() - 0.5) * 330 * s * k, fy * h + (r() - 0.5) * 70 * s, (50 + r() * 100) * s * k, (7 + r() * 15) * s, -0.12, 0, TAU)
+        x.fill()
+      }
+      if (!rich) continue
+      x.filter = 'blur(' + Math.round(4 * s) + 'px)'
+      for (let i = 0; i < 7; i++) {
+        x.strokeStyle = rgba([255, 255, 255], 0.25 + r() * 0.2)
+        x.lineWidth = (1.5 + r() * 3) * s
+        const ax = fx * w + (r() - 0.5) * 300 * s
+        const ay = fy * h + (r() - 0.5) * 80 * s
+        x.beginPath()
+        x.moveTo(ax, ay)
+        x.quadraticCurveTo(ax + 80 * s, ay - 20 * s, ax + 190 * s, ay - 14 * s)
+        x.stroke()
+      }
+    }
+    x.restore()
+  }
+
   // ------------------------------------------------------------ twinkle: a few brighter stars that breathe
 
   function twinkleStars(w, h, rng) {
@@ -173,7 +204,7 @@
   function twinkle(o) {
     const g = o.g
     for (const s of o.stars) {
-      const sp = starSprite(o, s.size, s.col, s.glint)
+      const sp = starSprite(o, s.size, Skies.now.ink ? Skies.now.star.col : s.col, s.glint)
       g.globalAlpha = o.still ? 0.8 : 0.62 + 0.38 * Math.sin((TAU * o.t) / s.per + s.ph)
       g.drawImage(sp, s.x + o.dx - sp.cw / 2, s.y + o.dy - sp.ch / 2, sp.cw, sp.ch)
     }
@@ -204,8 +235,9 @@
     const tl = m.len * 0.35 * (1 - m.u * 0.4)
     const fade = Math.sin(Math.PI * m.u)
     const lg = g.createLinearGradient(hx, hy, hx - m.dx * tl, hy - m.dy * tl)
-    lg.addColorStop(0, 'rgba(230,242,255,' + 0.7 * fade + ')')
-    lg.addColorStop(1, 'rgba(150,180,255,0)')
+    const M = Skies.now.meteor
+    lg.addColorStop(0, rgba(M.head, M.a * fade))
+    lg.addColorStop(1, rgba(M.tail, 0))
     g.strokeStyle = lg
     g.lineWidth = 1.2
     g.lineCap = 'round'
@@ -238,7 +270,8 @@
     return sprite(o, 'belt|' + Rb + '|' + Wb, 2 * half, 2 * half, (x) => {
       let seed = 911
       const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-      x.strokeStyle = 'rgba(150,140,190,0.05)'
+      const B = Skies.now.belt
+      x.strokeStyle = rgba(B.haze, B.haze[3])
       x.lineWidth = Wb * 1.4
       x.beginPath()
       x.arc(half, half, Rb, 0, TAU)
@@ -252,13 +285,13 @@
         const py = half + Math.sin(a) * d
         const sz = 0.35 + r() * r() * 1.3
         const lit = 0.55 + r() * 0.35
-        x.fillStyle = rgba(mix([96, 90, 124], [206, 198, 232], lit), 0.3 + r() * 0.45)
+        x.fillStyle = rgba(mix(B.lo, B.hi, lit), 0.3 + r() * 0.45)
         x.beginPath()
         x.arc(px, py, sz, 0, TAU)
         x.fill()
         if (sz > 0.9) {
           // the face toward the middle catches the light
-          x.fillStyle = 'rgba(236,232,255,0.35)'
+          x.fillStyle = rgba(B.glint, B.glint[3])
           x.beginPath()
           x.arc(px - Math.cos(a) * sz * 0.35, py - Math.sin(a) * sz * 0.35, sz * 0.5, 0, TAU)
           x.fill()
@@ -291,7 +324,7 @@
     for (let i = 0; i < N; i++) {
       const a0 = o.ang - span + (span * i) / N
       const f = (i + 1) / N
-      g.strokeStyle = rgba(o.col, 0.34 * f * f * o.alpha)
+      g.strokeStyle = rgba(Skies.now.trail.col || o.col, Skies.now.trail.a * f * f * o.alpha)
       g.lineWidth = 1.2 + 1.8 * f
       g.beginPath()
       g.ellipse(o.cx, o.cy, Math.max(0.1, o.rx), Math.max(0.1, o.ry), 0, a0, a0 + span / N + 0.004)
@@ -419,13 +452,14 @@
         x.clip()
         x.translate(R, R)
         x.scale(1, ring.flat)
-        const col = mix(tones[ring.tone] || tones.light, [214, 214, 232], 0.45) // desaturated, so it reads as ice and dust, not a halo
+        const R1 = Skies.now.planetRing
+        const col = mix(tones[R1.tone || ring.tone] || tones.light, R1.tint, 0.45) // desaturated, so it reads as ice and dust, not a halo
         const n = 7
         for (let i = 0; i < n; i++) {
           const f = (i + 0.5) / n
           if (Math.abs(f - ring.gap) < 0.07) continue // the dark lane
           const rad = b * (ring.inner + (ring.outer - ring.inner) * f)
-          x.strokeStyle = rgba(mix(col, [255, 255, 255], (i % 2) * 0.15), ring.a * 0.62 * (0.45 + 0.55 * Math.sin(Math.PI * f)))
+          x.strokeStyle = rgba(mix(col, [255, 255, 255], (i % 2) * R1.step), ring.a * 0.62 * (0.45 + 0.55 * Math.sin(Math.PI * f)))
           x.lineWidth = (b * (ring.outer - ring.inner)) / n
           x.beginPath()
           x.arc(0, 0, rad, 0, TAU)
@@ -459,7 +493,7 @@
     g.globalAlpha = 1
   }
 
-  const api = { bucket, deepSky, twinkleStars, twinkle, meteorAt, meteor, beltOf, belt, trail, corona, air, ring, clearCache, BELT_PERIOD, CORONA_PERIOD, METEOR_EVERY, METEOR_S }
+  const api = { bucket, deepSky, daySky, twinkleStars, twinkle, meteorAt, meteor, beltOf, belt, trail, corona, air, ring, clearCache, BELT_PERIOD, CORONA_PERIOD, METEOR_EVERY, METEOR_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitScenery = api
 })(typeof window !== 'undefined' ? window : globalThis)

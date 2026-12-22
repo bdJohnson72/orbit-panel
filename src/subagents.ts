@@ -73,9 +73,9 @@ export function liveDispatches(stdout: string): Set<string> | null {
   return new Set(ws.map(obj).filter((w) => w && w.liveness === 'live' && str(w.dispatchId)).map((w) => str((w as Record<string, unknown>).dispatchId)))
 }
 
-/** The live workers of `orca orchestration worker-list --json`: dispatch id -> its workspace ("" when the row names none); null when the
- * output is not that list. A Map answers `has` like liveDispatches' Set, so workersFromItems takes either. */
-export function liveWorkers(stdout: string): Map<string, string> | null {
+/** The rows of `orca orchestration worker-list --json`, live ones only or all: dispatch id -> its workspace ("" when the row names none);
+ * null when the output is not that list. */
+function workerRows(stdout: string, liveOnly: boolean): Map<string, string> | null {
   let j: unknown
   try {
     j = JSON.parse(stdout)
@@ -86,9 +86,13 @@ export function liveWorkers(stdout: string): Map<string, string> | null {
   const ws = obj(o?.result)?.workers
   if (o?.ok !== true || !Array.isArray(ws)) return null
   const out = new Map<string, string>()
-  for (const w of ws.map(obj)) if (w && w.liveness === 'live' && str(w.dispatchId)) out.set(str(w.dispatchId), typeof w.workspace === 'string' ? w.workspace.trim() : '') // a path as is: str() would fold its spaces
+  for (const w of ws.map(obj)) if (w && (!liveOnly || w.liveness === 'live') && str(w.dispatchId)) out.set(str(w.dispatchId), typeof w.workspace === 'string' ? w.workspace.trim() : '') // a path as is: str() would fold its spaces
   return out
 }
+/** The live workers. A Map answers `has` like liveDispatches' Set, so workersFromItems takes either. */
+export const liveWorkers = (stdout: string): Map<string, string> | null => workerRows(stdout, true)
+/** Every listed worker that names a workspace, ended ones too; empty when the list cannot be read. */
+export const allWorkerHomes = (stdout: string): Map<string, string> => new Map([...(workerRows(stdout, false) ?? [])].filter(([, ws]) => ws))
 
 /**
  * The workers a bot started, from `orca bot item list --bot <name> --json`: running ones, and ones that ended in the last FINISHED_SHOW_MS.

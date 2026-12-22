@@ -13,7 +13,8 @@
 // passes (max(d, D)) for what the sum left over. A lone planet has no pair and does not move.
 //
 // separate(bodies, opts) -> [{ dx, dy }, ...] one offset per body, in the same units as the input
-//   bodies: [{ x, y, r }]      centre and drawn radius, world units
+//   bodies: [{ x, y, r, fixed }] centre and drawn radius, world units; fixed: it never moves (a bot's rim seat), the other body takes
+//                              the whole push
 //   opts:   { gap, soft, ky, passes, center }
 //     gap     GAP above (0.6)
 //     soft    W as a fraction of D (0.4)
@@ -64,20 +65,28 @@
       return d > EPS ? [vx / d, vy / d, 0] : [1, 0, 0]
     }
     const keep = (i, j) => bodies[i].r + bodies[j].r + gap * Math.max(bodies[i].r, bodies[j].r)
+    // a fixed body (a rim seat) never moves: the other takes the whole push; two fixed ones are left as they are
+    const shareOf = (i, j) => {
+      const wi = bodies[i].fixed ? 0 : 1
+      const wj = bodies[j].fixed ? 0 : 1
+      return wi + wj ? [wi / (wi + wj), wj / (wi + wj)] : null
+    }
 
     // pass 1: the smooth pair pushes, all from the positions the orbits gave
     const ax = new Array(n).fill(0)
     const ay = new Array(n).fill(0)
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
+        const sh = shareOf(i, j)
+        if (!sh) continue
         const D = keep(i, j)
         const [ux, uy, d] = dirOf(i, j)
-        const push = (sepOf(d, D, soft * D) - d) / 2
+        const push = sepOf(d, D, soft * D) - d
         if (push <= 0) continue
-        ax[i] -= ux * push
-        ay[i] -= uy * push
-        ax[j] += ux * push
-        ay[j] += uy * push
+        ax[i] -= ux * push * sh[0]
+        ay[i] -= uy * push * sh[0]
+        ax[j] += ux * push * sh[1]
+        ay[j] += uy * push * sh[1]
       }
     }
     for (let i = 0; i < n; i++) {
@@ -90,14 +99,16 @@
       let moved = false
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
+          const sh = shareOf(i, j)
+          if (!sh) continue
           const D = keep(i, j)
           const [ux, uy, d] = dirOf(i, j)
           if (d >= D) continue
-          const push = (D - d) / 2
-          px[i] -= ux * push
-          py[i] -= uy * push
-          px[j] += ux * push
-          py[j] += uy * push
+          const push = D - d
+          px[i] -= ux * push * sh[0]
+          py[i] -= uy * push * sh[0]
+          px[j] += ux * push * sh[1]
+          py[j] += uy * push * sh[1]
           moved = true
         }
       }

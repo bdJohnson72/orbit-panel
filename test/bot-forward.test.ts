@@ -1,4 +1,4 @@
-// Bot-forward layout (Designer round 3 C, with concept 2 of 2026-12-20: a bot that needs you no longer moves to a clearing in the
+// Bot-forward layout (design round 3 C, with concept 2 of 2026-12-20: a bot that needs you no longer moves to a clearing in the
 // middle; it stays where it is, test/rim.test.ts): a bot's place comes from its state, its workers are drawn once (since concept 3, 2026-12-18,
 // as rows in the rail, with one cable per bot in the sky), and a hidden page still draws a frame. The pure rules run from panel/bots.js; the placement, the dedupe and the glide run
 // in the real panel under node (helpers/panel-vm.ts). Each rule has a bad control: the same check against a copy with the rule removed fails.
@@ -15,7 +15,7 @@ const B = createRequire(import.meta.url)('../panel/bots.js')
 function botsWith(from: string, to: string) {
   assert.ok(BOTS_SRC.includes(from), `mutation target missing: ${from}`)
   const m: any = { exports: {} }
-  new Function('module', 'exports', BOTS_SRC.replace(from, to))(m, m.exports)
+  new Function('module', 'exports', 'require', BOTS_SRC.replace(from, to))(m, m.exports, (f: string) => createRequire(new URL('../panel/bots.js', import.meta.url))(f))
   return m.exports
 }
 
@@ -129,8 +129,8 @@ test('each worker is drawn once: a row in the rail, not a dot on its planet, a m
   ])
   assert.deepEqual(JSON.parse(p.run(`JSON.stringify(OrbitBots.moonSubs(S.byId.get('bot:pk').bot).map(x => x.id))`)), ['s9']) // its workers are not moons; its subagent is
   // the header counts every agent dot once (10 fixture agents less the one in b2) and the workers apart
-  assert.match(p.run(`$('status').textContent`), /^9 agents/)
-  assert.match(p.run(`$('status').textContent`), /2 workers out/)
+  assert.match(p.run(`$('sr').textContent`), /^9 agents/)
+  assert.match(p.run(`$('sr').textContent`), /2 workers out/)
 })
 
 test('bad control: with the dedupe removed, the worker in b2 is also a dot', async () => {
@@ -278,56 +278,9 @@ test('drawAstronaut: under 20 px takes the small path (seam outline, no chest bo
 })
 
 // ---------------------------------------------------------------- labels and names keep clear (review of the 800 px shot, 2026-12-16)
+// Names off bots' wings and bot labels off planets are the generic overlap test's now (test/layout-overlap.test.ts).
 
 const NAME_H = 15 // FONT_PLANET
-// Over many clocks at both widths: [names that land on a bot's drawing, bot labels that land on a planet, frames looked at]
-async function labelClashes(mutate?: (name: string, src: string) => string) {
-  let names = 0
-  let labels = 0
-  for (const [w, h] of [[440, 900], [800, 1000]]) {
-    const p = await loadPanel({ w, h, mutate })
-    await p.snap(MIX())
-    for (let t = 0; t < 900; t += 23) {
-      p.frame(t)
-      const r = p.run(`(() => {
-        const box = (x, y, r) => [x - r, y - r, 2 * r, 2 * r]
-        const hit = (a, q) => a[0] < q[0] + q[2] && a[0] + a[2] > q[0] && a[1] < q[1] + q[3] && a[1] + a[3] > q[1]
-        const bots = S.bodies.filter(b => b.kind === 'bot' && b.where !== 'rim').map(b => box(scrX(b.x), scrY(b.y), rpx(OrbitBots.spanOf(b.bot.kind, b.botSize * b.scale))))
-        const planets = S.bodies.filter(b => b.kind === 'planet').map(b => box(scrX(b.x), scrY(b.y), rpx(b.size)))
-        let names = 0, labels = 0
-        for (const b of S.bodies) {
-          if (b.kind !== 'planet' || !(b.labA > 0.5)) continue
-          const w = b.label.length * ${NAME_H} * 0.55 // the stand-in canvas measures 0.55 em a character
-          const q = [b.lx - w / 2, b.ly - ${NAME_H}, w, ${NAME_H} + 4]
-          if (bots.some(d => hit(q, d))) names++
-        }
-        for (const L of S.botLabs.values()) {
-          const q = [L.x - L.pw / 2, L.y - 16, L.pw, L.ph]
-          if (planets.some(d => hit(q, d))) labels++
-        }
-        return [names, labels]
-      })()`) as number[]
-      names += r[0]
-      labels += r[1]
-    }
-  }
-  return { names, labels }
-}
-
-test('a planet name never lands on a bot off the ring, out to its wing tips; a bot label keeps off the planets (two widths, 80 clocks)', async () => {
-  const c = await labelClashes()
-  assert.equal(c.names, 0, 'names under a bot')
-  // one frame at 440 px has no clear spot within three rows of its bot, so the label takes the spot that covers least
-  assert.ok(c.labels <= 1, `labels on a planet in ${c.labels} frames`)
-})
-
-test('bad controls: names that keep off only the hub, or labels that ignore planets, land on them', async () => {
-  const hubOnly = await labelClashes((n, s) => (n === 'orbit.js' ? s.replace("r: b.kind === 'bot' ? rpx(OrbitBots.spanOf(b.bot.kind, b.botSize * (b.scale || 1))) : rpx(b.size) + 2", 'r: rpx(b.size) + 2') : s))
-  assert.ok(hubOnly.names > 0)
-  const noPlanets = await labelClashes((n, s) => (n === 'orbit.js' ? s.replace('const boxes = [...placed, ...badges, ...bodyBoxes(b)]', 'const boxes = [...placed, ...badges]') : s))
-  assert.ok(noPlanets.labels > 10, `${noPlanets.labels}`)
-})
-
 // Real Orca shot, 2026-12-16: a bot's astronaut sat on the name of the planet it works by. The astronauts are in the rail now (concept 3);
 // what sits by the planet is the cable's count badge, on the bot's busy ring, inside the wing span that names already keep off (a rule
 // for the badge alone could not be made to fail at 440, 800 or 1920 px, so there is none; this test guards the outcome).
@@ -425,26 +378,20 @@ test('a parked bot stays inside the panel, wings and halo included (two widths, 
   assert.equal(r.frames, 0, `parked bot off the canvas in ${r.frames} frames, by up to ${r.worst.toFixed(1)} px`)
 })
 
-test('bad control: parking against the old round limit on the hit radius puts parked bots past the edge', async () => {
-  const r = await parkedOffCanvas((n, s) => (n === 'orbit.js' ? s.replace(PARK_FITS, PARK_ROUND) : s))
+test('bad control: a parked bot whose halo the layout pass is not told of works past the edge', async () => {
+  const r = await parkedOffCanvas((n, s) => (n === 'orbit.js' ? s.replace(PARK_REACH, 'reach: (x, y) => [{ c: [x, y, solid] }],') : s))
   assert.ok(r.frames > 0 && r.worst > 5, `${r.frames} frames, ${r.worst}`)
 })
-const PARK_FITS = 'OrbitBots.parkSpot({ x: p.x, y: p.y, r: p.size }, reach, over, room)'
-const PARK_ROUND = 'OrbitBots.parkSpot({ x: p.x, y: p.y, r: p.size }, reach, (x, y) => Math.hypot(x, y) + reach - (REACH + 12), room)' // before: a circle round the middle, the hit radius only
+const PARK_REACH = 'reach: (x, y) => [{ c: [x, y, Math.max(ext, solid)] }],'
 
-test('parkSpot: the outer side when it fits; by a wall, the smallest swing round the planet that clears it; nothing round it, a step out; nothing fits, the least over', () => {
+test('parkSpots: the outer side first, then ever wider turns either way round the planet, then the same a reach further out', () => {
   const p = { x: -50, y: 0, r: 5 }
   const d = 5 + 4 + 3
-  const out = B.parkSpot(p, 4, () => 0, 3) // room everywhere: straight out
-  assert.ok(Math.abs(out.x + 62) < 1e-9 && Math.abs(out.y) < 1e-9)
-  const wall = (x: number) => -55 - x // the panel's left edge at x = -55
-  const s = B.parkSpot(p, 4, wall, 3)
-  assert.ok(wall(s.x) <= 0, `still past the wall at ${s.x}`)
-  assert.ok(Math.abs(Math.hypot(s.x - p.x, s.y - p.y) - d) < 1e-9, 'still beside the planet')
-  assert.ok(s.x < p.x, `swung further than it had to (${s.x})`) // -55 is left of the planet: a swing short of the free side does
-  const least = B.parkSpot(p, 4, (x: number) => 100 + x, 3) // never fits: the spot furthest left, on the furthest step out, is the least over
-  assert.ok(Math.abs(least.x - (p.x - d - B.PARK_STEPS * 4)) < 1e-9)
-  // nothing clear by the planet: it steps a reach further out, on the outer side
-  const ring = B.parkSpot(p, 4, (x: number, y: number) => d + 2 - Math.hypot(x - p.x, y - p.y), 3)
-  assert.ok(Math.abs(ring.x - (p.x - d - 4)) < 1e-9 && Math.abs(ring.y) < 1e-9, JSON.stringify(ring))
+  const s = B.parkSpots(p, 4, 3)
+  assert.equal(s.length, (B.PARK_STEPS + 1) * 48)
+  assert.ok(Math.abs(s[0].x + 62) < 1e-9 && Math.abs(s[0].y) < 1e-9) // straight out, away from the middle
+  // the next two: 7.5 degrees either way, still beside the planet
+  for (const q of s.slice(1, 3)) assert.ok(Math.abs(Math.hypot(q.x - p.x, q.y - p.y) - d) < 1e-9 && Math.abs(Math.abs(Math.atan2(q.y, q.x - p.x)) - (Math.PI - Math.PI / 24)) < 1e-9)
+  assert.ok(Math.abs(s[47].x - (p.x + d)) < 1e-9) // half a turn: the inner side, last
+  assert.ok(Math.abs(s[48].x - (p.x - d - 4)) < 1e-9 && Math.abs(s[48].y) < 1e-9) // then a reach further out, on the outer side
 })

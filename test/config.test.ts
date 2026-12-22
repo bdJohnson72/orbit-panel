@@ -134,3 +134,17 @@ test('decideSend is gone (2026-12-19: every bot gets the choice): a new value is
   assert.deepEqual(mergeConfig({}, { decideSend: ['bot-a'] }), {})
   assert.deepEqual(mergeConfig({ decideSend: ['bot-a'], bots: true } as never, { tilt: 10 }), { bots: true, tilt: 10 })
 })
+
+test('beadsStores: pairs of repo folder and Beads folder, trimmed; a half pair is dropped, the last pair for a repo wins, an empty list clears the key', () => {
+  const pair = { repo: '~/work/lantern', beads: '~/stores/lantern/.beads' }
+  assert.deepEqual(mergeConfig({}, { beadsStores: [{ repo: ' ~/work/lantern/ ', beads: ' ~/stores/lantern/.beads ' }] }).beadsStores, [pair])
+  assert.deepEqual(mergeConfig({}, { beadsStores: [{ repo: '~/work/lantern', beads: '~/old' }, pair, { repo: '~/x' }, { beads: '~/y' }, null, 'z', { repo: 3, beads: 4 }] }).beadsStores, [pair])
+  assert.deepEqual(mergeConfig({ beadsStores: [pair] }, { tilt: 10 }).beadsStores, [pair], 'a call that does not name it keeps it')
+  for (const none of [[], null, '']) assert.ok(!('beadsStores' in mergeConfig({ beadsStores: [pair] }, { beadsStores: none })))
+})
+
+test('beads: only off is stored; on is the default', () => {
+  assert.deepEqual(mergeConfig({}, { beads: false }), { beads: false })
+  assert.deepEqual(mergeConfig({ beads: false }, { beads: true }), {})
+  assert.deepEqual(mergeConfig({ beads: false }, { beads: 'x' }), { beads: false })
+})

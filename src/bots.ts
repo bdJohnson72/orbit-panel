@@ -29,6 +29,7 @@ const PURPOSE_MAX = 200
 
 export type BotState = 'needs-you' | 'working' | 'idle' | 'paused'
 export type RawBot = { id: string; name: string; agent: string; paused: boolean; purpose: string; chats: number }
+import { agentWaits, botNeedOf, liveNeed } from './needs.ts'
 import type { Sub } from './subagents.ts'
 import type { TodoList } from './todos.ts'
 
@@ -53,7 +54,7 @@ export type BotBody = {
   projects: BotProject[] // the projects it is bound to (bot.json skillProjects), in order; name and planet are filled on each build (boundProjects)
 }
 
-// ---------------------------------------------------------------- astronauts (Designer round 3 C, 2026-12-16)
+// ---------------------------------------------------------------- astronauts (design round 3 C, 2026-12-16)
 // A worker a bot started is an astronaut on a tether out of the bot, floating by the planet of the project its worktree is in. The join:
 // the worker's dispatch id -> its workspace (worker-list's "<repo id>::<path>", Sub.workspace) -> the workspace.list row with that id or
 // path -> where the sky draws that workspace (a planet, the sun, or nowhere) and the agents Orca lists in it (their state, and the
@@ -66,7 +67,8 @@ export type AstroState = 'working' | 'needs-you' | 'done'
 // the agent's status change time (agents.list stateStartedAt) and the dispatch start as floors. A dispatched worker runs as a chat whose
 // Orca session id names no transcript (seen 2026-12-19), so the worker also stats its worktree's Claude project folder (the home's
 // activeAt, sources.ts folderActiveAt). An agent with no transcript found (Codex) falls back to the floors only.
-export type Astronaut = { id: string; label: string; state: AstroState; since: number; progressAt: number; workspaceId: string; planet: string; project: string; terminalId: string | null; todo?: TodoList | null }
+// outcome: its dispatch settled as failed (subagents.ts Sub.outcome); the rail marks that row by day.
+export type Astronaut = { id: string; label: string; state: AstroState; since: number; progressAt: number; workspaceId: string; planet: string; project: string; terminalId: string | null; todo?: TodoList | null; outcome?: 'failed' }
 /** One workspace as the build placed it: planet is the panel body id ('p:<id>', or 'sun'), null when it is not drawn. An agent's since is
  * its stateStartedAt and activeAt its session transcript's mtime (null when not found); the home's activeAt is the newest transcript in
  * its folder's Claude Code project folder (sources.ts folderActiveAt), which a chat worker's session id cannot find. */
@@ -82,13 +84,13 @@ export const homeOf = <H extends { id: string; path: string }>(ws: string, homes
   return homes.find((w) => w.id === ws) ?? homes.find((w) => !!path && w.path === path)
 }
 function walkerOf(x: Sub, h: WsHome): Omit<Astronaut, 'planet'> {
-  const need = h.agents.find((a) => a.state === 'blocked' || a.state === 'waiting')
+  const need = h.agents.find((a) => agentWaits(a.state))
   const state: AstroState = x.state === 'finished' ? 'done' : need ? 'needs-you' : 'working'
   const terminalId = (need ?? h.agents.find((a) => a.terminalId))?.terminalId ?? null
   const progressAt = Math.max(x.since, h.activeAt ?? 0, ...h.agents.flatMap((a) => [a.since ?? 0, a.activeAt ?? 0]))
   // its to-do list (src/todos.ts): the list of the agent in its worktree that keeps one, the one needing the person first
   const todo = (need?.todo ? need : h.agents.find((a) => a.todo))?.todo ?? null
-  return { id: x.id, label: x.label, state, since: x.since, progressAt, workspaceId: h.id, project: h.project, terminalId, todo }
+  return { id: x.id, label: x.label, state, since: x.since, progressAt, workspaceId: h.id, project: h.project, terminalId, todo, ...(x.outcome ? { outcome: x.outcome } : {}) }
 }
 /** A bot's workers as astronauts, in the order of its subs (working first). needs-you when an agent in the worktree is blocked or waiting. */
 export function astronautsOf(subs: Sub[], homes: WsHome[]): Astronaut[] {
@@ -243,19 +245,16 @@ export function boundProjects(ids: string[], all: { id: string; name: string }[]
 export type LiveRow = { agents: { state: string; stateStartedAt: number }[]; status?: { state: string; unread?: boolean } | null }
 // seen: Orca says the person has opened this bot's chats since its last turn ended (workspace.list status.unread === false on every
 // folder workspace of the bot; orca-host/index.d.ts:167). It is only ever present as true: no status, or unread, is "unknown", not "seen".
-export type Live = { state: 'needs-you' | 'working' | 'idle'; since: number | null; seen?: true }
+export type Live = { state: 'needs-you' | 'working' | 'idle'; since: number | null; why?: 'blocked' | 'waiting' | 'permission'; seen?: true }
 
-/** needs-you if any agent is blocked or waiting or the workspace asks permission; else working if any agent works; else idle. */
+/** needs-you (why: needs.ts liveNeed) if any agent is blocked or waiting or the workspace asks permission; else working if any agent
+ * works; else idle. */
 export function liveOf(rows: LiveRow[]): Live {
-  const pick = (want: (s: string) => boolean): number | null => {
-    let at: number | null = null
-    for (const r of rows) for (const a of r.agents) if (want(a.state) && Number.isFinite(a.stateStartedAt) && (at === null || a.stateStartedAt < at)) at = a.stateStartedAt
-    return at
-  }
   const seen = rows.length > 0 && rows.every((r) => r.status?.unread === false) ? ({ seen: true } as const) : {}
-  const need = pick((s) => s === 'blocked' || s === 'waiting')
-  if (need !== null || rows.some((r) => r.status?.state === 'permission')) return { state: 'needs-you', since: need, ...seen }
-  const work = pick((s) => s === 'working')
+  const need = liveNeed(rows)
+  if (need) return { state: 'needs-you', since: need.since, why: need.reason, ...seen }
+  let work: number | null = null
+  for (const r of rows) for (const a of r.agents) if (a.state === 'working' && Number.isFinite(a.stateStartedAt) && (work === null || a.stateStartedAt < work)) work = a.stateStartedAt
   if (work !== null || rows.some((r) => r.status?.state === 'working')) return { state: 'working', since: work, ...seen }
   return { state: 'idle', since: null, ...seen }
 }
@@ -265,18 +264,17 @@ export const botKey = (name: string): string => name.trim().toLowerCase()
 
 export function stateOf(paused: boolean, live: Live | undefined, asked = false): BotState {
   if (paused) return 'paused'
-  const s = live?.state ?? 'idle'
-  // A chat question is needs-you while it is unread: once Orca says the person has opened the bot's chats (live.seen), they have seen
-  // it and it is no longer red; the bot's next question ends a new turn, Orca marks the workspace unread again, and it is red again.
-  // Only this branch reads `seen`: blocked, waiting and permission (live.state) stay red whether or not the chat was opened, and a
-  // running turn wins over a question it asked before.
-  return s === 'idle' && asked && live?.seen !== true ? 'needs-you' : s
+  // needs.ts botNeedOf is the one rule: a live need stays red whether or not the chat was opened, a running turn wins over a question it
+  // asked before, and a question is red only while unread (live.seen).
+  if (botNeedOf(false, live, asked, null)) return 'needs-you'
+  return live?.state === 'working' ? 'working' : 'idle'
 }
 /** The state and when it began: Orca's start time for a live state, the chat's last message time for a question asked. */
 function settle(paused: boolean, live: Live | undefined, asked: boolean, lastActivityAt: number | null): [BotState, number | null] {
-  const state = stateOf(paused, live, asked)
-  if (state === 'paused' || state === 'idle') return [state, null]
-  return [state, live && live.state !== 'idle' ? live.since : lastActivityAt]
+  if (paused) return ['paused', null]
+  const need = botNeedOf(false, live, asked, lastActivityAt)
+  if (need) return ['needs-you', need.since]
+  return live?.state === 'working' ? ['working', live.since] : ['idle', null]
 }
 
 /** `facts` maps a bot id to what its chats showed; a bot whose chats could not be read has no entry and has no chat to open. */

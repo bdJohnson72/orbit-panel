@@ -13,11 +13,17 @@ export type Config = {
   scenery?: false // false = the extra scenery is off; absent = on (the default)
   dusk?: false // false = no dusk warmth after a long stretch of deciding; absent = on (the default)
   labelSize?: 'small' | 'large' // the Label size setting; absent = default (today's sizes)
+  sky?: 'light' | 'dark' // the Sky setting: draw this sky whatever Orca's theme; absent = auto, follow the theme
   stuckAfter?: number // minutes a working worker may go with no progress before it counts as stuck (the slack cable); absent = STUCK_AFTER_MIN
+  beads?: false // false = Orbit never runs bd (the Beads switch); absent = on: a store it finds is read
+  beadsStores?: BeadsPair[] // where a repo's Beads store is when it is outside the repo
   previewAgents?: number // dev: pad with n fake agents to look at growth
   previewBots?: Record<string, PreviewBot> // dev: show these bots (by name) in this state, for a screenshot; never set otherwise
   previewSubagents?: { n: number; bot: string } // dev: n fake working subagents and one finished one on the first agent and on that bot (by name; empty: the first), for a screenshot
 }
+
+/** A repo folder (its main checkout or any worktree of it) and the Beads folder it uses; both may start with ~. sources.ts beadsStoreOf. */
+export type BeadsPair = { repo: string; beads: string }
 
 // A previewBots entry: a state, or a state with n fake astronaut workers (1-4) in a project (by name; empty: the first busy planet).
 export type PreviewBot = 'working' | 'needs-you' | { state: 'working' | 'needs-you' | 'idle'; workers: number; project: string }
@@ -72,6 +78,19 @@ const roots = (v: unknown): SunRoot[] | undefined => {
   return out.length ? out : undefined
 }
 
+// Both halves, or it is no pair; a trailing slash goes, and a repo named twice keeps its last store.
+const pairs = (v: unknown): BeadsPair[] | undefined => {
+  if (!Array.isArray(v)) return undefined
+  const path = (x: unknown): string => (typeof x === 'string' ? x.trim().replace(/(.)[\\/]+$/, '$1') : '')
+  const out = new Map<string, string>()
+  for (const x of v) {
+    const repo = path((x as BeadsPair | null)?.repo)
+    const beads = path((x as BeadsPair | null)?.beads)
+    if (repo && beads) out.set(repo, beads)
+  }
+  return out.size ? [...out].map(([repo, beads]) => ({ repo, beads })) : undefined
+}
+
 const GONE_KEYS = ['tray', 'queuePath', 'answerTitle', 'answerTerminalId', 'testTerminalId', 'submit']
 
 /** `input` is what a caller sent; keys it does not name keep their value, a key it names with an empty value is cleared. */
@@ -113,11 +132,16 @@ export function mergeConfig(cur: Config, input: unknown): Config {
   else if (i.bots === true) next.bots = undefined // on is the default
   if ('tilt' in i) next.tilt = angle(i.tilt)
   if ('stuckAfter' in i) next.stuckAfter = stuckAfter(i.stuckAfter)
+  if ('beadsStores' in i) next.beadsStores = pairs(i.beadsStores)
+  if (i.beads === false) next.beads = false
+  else if (i.beads === true) next.beads = undefined // on is the default
   if (i.scenery === false) next.scenery = false
   else if (i.scenery === true) next.scenery = undefined // on is the default
   if (i.dusk === false) next.dusk = false
   else if (i.dusk === true) next.dusk = undefined // on is the default
   if (i.labelSize === 'small' || i.labelSize === 'large') next.labelSize = i.labelSize
   else if (i.labelSize === 'default') next.labelSize = undefined // default is no setting
+  if (i.sky === 'light' || i.sky === 'dark') next.sky = i.sky
+  else if (i.sky === 'auto') next.sky = undefined // auto is no setting
   return JSON.parse(JSON.stringify(next)) as Config // drops cleared (undefined) keys: a storage value must be JSON
 }

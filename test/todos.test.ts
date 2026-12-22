@@ -1,4 +1,4 @@
-// To-do beads (Designer's cards concept 2, picked 2026-12-19): an agent's own to-do list, read from Claude Code's task files
+// To-do beads (design cards concept 2, picked 2026-12-19): an agent's own to-do list, read from Claude Code's task files
 // (~/.claude/tasks/<sessionId>/<n>.json, shape read 2026-12-19 on Claude Code 2.1.350: { id, subject, description, status, blocks,
 // blockedBy }, status pending | in_progress | completed). src/todos.ts turns one session's files into the list the panel draws.
 import assert from 'node:assert/strict'
@@ -167,6 +167,11 @@ test('beads adapter: a worktree finds the store in its main checkout; bd runs th
     assert.equal(await beadsStoreOf(main, {}), join(main, '.beads'))
     assert.equal(await beadsStoreOf(bare, {}), null)
     assert.equal(await beadsStoreOf(bare, { BEADS_DIR: join(main, '.beads') }), join(main, '.beads'))
+    // a repo that tracks its beads: the worktree has the folder, but the database is the main checkout's, so bd still runs once
+    mkdirSync(join(tree, '.beads'))
+    writeFileSync(join(tree, '.beads', 'issues.jsonl'), '')
+    mkdirSync(join(main, '.beads', 'embeddeddolt'))
+    assert.equal(await beadsStoreOf(tree, {}), join(main, '.beads'), 'a tracked .beads with no database is not a store')
     const calls: string[][] = []
     const out = JSON.stringify([EPIC, kid(1, 'One', 'closed'), kid(2, 'Two', 'in_progress', { assignee: 'one' })])
     const ad = beadsAdapter({ bin: '/bin/bd', env: {}, exec: async (_f, a) => (calls.push(a), { code: 0, stdout: out }) })
@@ -178,7 +183,134 @@ test('beads adapter: a worktree finds the store in its main checkout; bd runs th
     const none = beadsAdapter({ bin: null, env: {}, exec: async () => assert.fail('no bd: nothing runs') })
     assert.equal(await none.read({ sessionId: 's-1', path: tree, names: ['one'] }, T), null)
     assert.equal(calls.length, 1)
+    mkdirSync(join(tree, '.beads', 'embeddeddolt'))
+    assert.equal(await beadsStoreOf(tree, {}), join(tree, '.beads'), 'a worktree with its own database uses it')
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ---- A store kept outside the repo (2026-12-22): nothing in the repo names it, so the person pairs the repo folder with the Beads folder.
+// `bd -C <workspace>` overrides BEADS_DIR (checked with bd 1.4.0), so a named store is read with BEADS_DIR and no -C, from the store's side.
+import { beadsNote } from '../src/sources.ts'
+import { realpathSync, symlinkSync } from 'node:fs'
+const outside = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-outside-')))
+  const repo = (name: string, trees: string[]) => {
+    const main = join(root, name)
+    mkdirSync(join(main, '.git'), { recursive: true })
+    for (const t of trees) {
+      mkdirSync(join(main, '.git', 'worktrees', t), { recursive: true })
+      writeFileSync(join(main, '.git', 'worktrees', t, 'commondir'), '../..\n')
+      mkdirSync(join(root, 'trees', t), { recursive: true })
+      writeFileSync(join(root, 'trees', t, '.git'), `gitdir: ${join(main, '.git', 'worktrees', t)}\n`)
+    }
+    return main
+  }
+  const lantern = repo('lantern', ['wick', 'flame'])
+  const other = repo('lantern-two', ['moth'])
+  const store = join(root, 'stores', 'lantern', '.beads')
+  mkdirSync(join(store, 'embeddeddolt'), { recursive: true })
+  return { root, lantern, other, store, tree: (t: string) => join(root, 'trees', t), done: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+test('a pair gives its store to the main checkout and every worktree, and to no other repo (bad control: no pair, no store)', async () => {
+  const o = outside()
+  try {
+    const pairs = [{ repo: o.lantern, beads: o.store }]
+    for (const p of [o.lantern, o.tree('wick'), o.tree('flame')]) {
+      assert.equal(await beadsStoreOf(p, {}, pairs), o.store)
+      assert.equal(await beadsStoreOf(p, {}), null)
+    }
+    for (const p of [o.other, o.tree('moth'), o.root]) assert.equal(await beadsStoreOf(p, {}, pairs), null, p)
+    // the pair may name a worktree, a symlink to the repo, the folder that holds .beads, or start with ~
+    symlinkSync(o.lantern, join(o.root, 'link'))
+    for (const repo of [o.tree('flame'), join(o.root, 'link')]) assert.equal(await beadsStoreOf(o.tree('wick'), {}, [{ repo, beads: join(o.root, 'stores', 'lantern') }]), o.store)
+    assert.equal(await beadsStoreOf(o.tree('wick'), { HOME: o.root }, [{ repo: '~/lantern', beads: '~/stores/lantern/.beads' }]), o.store)
+    assert.equal(await beadsStoreOf(o.tree('wick'), {}, [{ repo: o.lantern, beads: join(o.root, 'gone') }]), null)
+  } finally {
+    o.done()
+  }
+})
+
+test('a store inside the repo wins over the pair; a tracked .beads with no database does not', async () => {
+  const o = outside()
+  try {
+    const pairs = [{ repo: o.lantern, beads: o.store }]
+    mkdirSync(join(o.lantern, '.beads'))
+    assert.equal(await beadsStoreOf(o.tree('wick'), {}, pairs), o.store)
+    mkdirSync(join(o.lantern, '.beads', 'embeddeddolt'))
+    assert.equal(await beadsStoreOf(o.tree('wick'), {}, pairs), join(o.lantern, '.beads'))
+    assert.equal(await beadsStoreOf(o.lantern, {}, pairs), join(o.lantern, '.beads'))
+  } finally {
+    o.done()
+  }
+})
+
+test('beads adapter, a named store: bd gets BEADS_DIR and no -C, read-only, once per store per 10 s; a lone claimed bead is a one-step list; a new pair works at the next read', async () => {
+  const o = outside()
+  try {
+    let pairs: { repo: string; beads: string }[] = []
+    const calls: any[] = []
+    const lone = (id: string, assignee: string) => ({ id, title: 'Trim the wick', status: 'in_progress', issue_type: 'task', assignee, created_at: '2026-12-22T10:00:00Z', started_at: '2026-12-22T10:01:00Z', updated_at: '2026-12-22T10:01:00Z' })
+    const stdout = JSON.stringify([lone('lan-1', 'wick'), lone('lan-2', 'someone')])
+    const ad = beadsAdapter({ bin: '/bin/bd', env: {}, stores: () => pairs, exec: async (_f, args, _in, opts) => (calls.push({ args, opts }), { code: 0, stdout }) })
+    const wick = { sessionId: 's-1', path: o.tree('wick'), names: ['wick'] }
+    assert.equal(await ad.read(wick, T), null)
+    assert.equal(calls.length, 0, 'no pair: bd does not run')
+    pairs = [{ repo: o.lantern, beads: o.store }]
+    const l = await ad.read(wick, T)
+    assert.deepEqual(l!.items.map((x) => [x.id, x.text, x.state]), [['lan-1', 'Trim the wick', 'now']])
+    assert.equal(await ad.read({ sessionId: 's-2', path: o.tree('flame'), names: ['flame'] }, T + 9_999), null, 'claimed by a name that is not its own')
+    assert.deepEqual(calls, [{ args: ['list', '--json', '--flat', '--all', '--limit', '0', '--readonly'], opts: { env: { BEADS_DIR: o.store }, cwd: join(o.root, 'stores', 'lantern') } }])
+    await ad.read(wick, T + 10_000)
+    assert.equal(calls.length, 2)
+    // BEADS_DIR in Orbit's own environment is a named store too: with -C, bd would have read the workspace's store instead
+    const env = beadsAdapter({ bin: '/bin/bd', env: { BEADS_DIR: o.store }, exec: async (_f, args, _in, opts) => (calls.push({ args, opts }), { code: 0, stdout }) })
+    await env.read(wick, T)
+    assert.deepEqual(calls[2], calls[0])
+  } finally {
+    o.done()
+  }
+})
+
+test('execCli hands a command the named variables on top of its own environment, and the folder', async () => {
+  const { execCli } = await import('../src/sources.ts')
+  const o = outside()
+  try {
+    const r = await execCli(process.execPath, ['-e', 'console.log(JSON.stringify([process.env.BEADS_DIR, !!process.env.PATH, process.cwd()]))'], undefined, { env: { BEADS_DIR: o.store }, cwd: o.root })
+    assert.deepEqual(JSON.parse(r.stdout), [o.store, true, o.root])
+  } finally {
+    o.done()
+  }
+})
+
+test('a pair that finds nothing says which folder is missing or holds no store; nothing to say when both are there', async () => {
+  const o = outside()
+  try {
+    assert.equal(await beadsNote({ repo: o.lantern, beads: o.store }, {}), '')
+    assert.equal(await beadsNote({ repo: '~/nope', beads: o.store }, { HOME: o.root }), 'No folder at ~/nope.')
+    assert.equal(await beadsNote({ repo: o.lantern, beads: '~/gone' }, { HOME: o.root }), 'No folder at ~/gone.')
+    assert.equal(await beadsNote({ repo: o.lantern, beads: '~/trees' }, { HOME: o.root }), 'No Beads store in ~/trees.')
+    assert.equal(await beadsStoreOf(o.lantern, { HOME: o.root }, [{ repo: o.lantern, beads: '~/trees' }]), null)
+  } finally {
+    o.done()
+  }
+})
+
+test('beads adapter, switched off: bd never runs, and is not even looked for', async () => {
+  const o = outside()
+  try {
+    let on = false
+    let runs = 0
+    const ad = beadsAdapter({ bin: '/bin/bd', env: {}, on: () => on, stores: () => [{ repo: o.lantern, beads: o.store }], exec: async () => (runs++, { code: 0, stdout: '[]' }) })
+    const wick = { sessionId: 's-1', path: o.tree('wick'), names: ['wick'] }
+    assert.equal(await ad.read(wick, T), null)
+    assert.equal(runs, 0)
+    on = true
+    await ad.read(wick, T)
+    assert.equal(runs, 1, 'control: on, it runs')
+  } finally {
+    o.done()
   }
 })

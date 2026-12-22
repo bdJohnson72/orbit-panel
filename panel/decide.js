@@ -5,7 +5,9 @@
 // hands the choice to the bot (src/worker.ts choose: read again first, sent once) and never moves the person's focus (2026-12-19).
 // Undo over ask: a click first shows "Handing «option» to <bot>… undo" for the grace window (orbit.js DECIDE_GRACE_MS), and only then
 // sends; undo in the window sends nothing.
-// The card's "Open chat ↗" is the only control in the drawer that navigates (orbit.bot.open).
+// One row is one entry of snapshot.needs (1.5): an agent that waits, or a bot that asks with no item, has a plain row with nothing to pick,
+// only "Open chat".
+// The card's "Open chat ↗" and a plain row's "Open chat" are the only controls in the drawer that navigate.
 // Plain DOM, no innerHTML: every text from a bot goes in as textContent.
 ;(function () {
   const AGE = (ms) => {
@@ -95,34 +97,61 @@
     return c
   }
 
-  // One row: the bot, the question (or "2 questions · title"), and one button that expands the row into a card.
-  function row(it, act, now) {
+  // The shape of every row: what is asked, bold, on up to two lines at the row's full width; below it who asks, small, and one button.
+  function rowOf(kind, key, ask, who, more) {
     const r = el('div', 'drow')
-    r.dataset.card = 'row'
-    r.dataset.key = it.key
-    el('i', 'ddot', null, r)
-    const t = el('div', 'drow-text', null, r)
-    el('b', 'dbot', it.bot, t)
-    el('span', 'drow-q', it.questions.length > 1 ? it.questions.length + ' questions · ' + it.title : (it.questions[0] && it.questions[0].prompt) || it.title, t)
-    const b = el('button', 'dexpand', 'Open · ' + AGE(now - (it.since || now)), r)
+    r.dataset.card = kind
+    r.dataset.key = key
+    el('b', 'drow-q', ask, r)
+    const by = el('div', 'drow-by', null, r)
+    el('i', 'ddot', null, by)
+    el('span', 'drow-bot', who, by)
+    if (more) el('span', 'drow-more', '· ' + more, by)
+    return { r, by }
+  }
+  function rowBtn(by, text, act, key, onclick) {
+    const b = el('button', 'dexpand', text, by)
     b.type = 'button'
-    b.dataset.act = 'expand'
-    b.dataset.key = it.key
+    b.dataset.act = act
+    b.dataset.key = key
     b.dataset.row = '1'
-    b.addEventListener('click', () => act.expand(it))
+    b.addEventListener('click', onclick)
+  }
+
+  // A decide item's row; its button expands it into a card.
+  function row(it, act, now) {
+    const { r, by } = rowOf('row', it.key, (it.questions[0] && it.questions[0].prompt) || it.title, it.bot, it.questions.length > 1 ? it.questions.length + ' questions' : '')
+    rowBtn(by, 'Open · ' + AGE(now - (it.since || now)), 'expand', it.key, () => act.expand(it))
     return r
   }
 
-  // root: the drawer element. payload: snapshot.decide. ui: { expanded: Set of keys, busy, msg, pending: Map 'key|qi' -> { label },
+  // what a bot that asks with no item wants, from its snapshot.needs entry (its hover card says it too)
+  const askText = (n) => (n.reason === 'asked' ? 'Asked you something in its chat' : 'Waits for you in its chat')
+
+  // One plain row: n is a snapshot.needs entry with no item behind it. What waits, who, and the way there.
+  function plain(n, ui, act, readOnly, now) {
+    const agent = n.kind === 'agent'
+    const { r, by } = rowOf('plain', n.id, agent ? n.label : n.kind === 'bot' ? askText(n) : n.label, agent ? 'agent' : n.kind === 'bot' ? n.label : 'bot', agent ? n.reason : '')
+    const age = n.since ? AGE(now - n.since) : ''
+    if (readOnly) el('span', 'dage', age, by)
+    else rowBtn(by, 'Open chat' + (age ? ' · ' + age : ''), 'chat', n.id, () => act.chat(n))
+    const msg = ui.msg && ui.msg[n.id]
+    if (msg) el('p', 'dnote', msg, r)
+    return r
+  }
+
+  // root: the drawer element. payload: { rows, readOnly }, rows in the order of snapshot.needs, each { item } (a decide item) or { need }
+  // (a plain row). ui: { expanded: Set of keys, busy, msg, pending: Map 'key|qi' -> { label },
   // handed: Map 'key|qi' -> { label, at } (sent, the snapshot not yet caught up), focus: the round's key, win: the small win line or null,
-  // still: the sky is still (the win line does not rise) }. act: { close(), expand(it), choose(it, qi, label), undo(it, qi), open(it) }.
+  // still: the sky is still (the win line does not rise) }. act: { close(), expand(it), choose(it, qi, label), undo(it, qi), open(it), chat(need) }.
   function render(root, payload, ui, act, now) {
-    const items = oldestFirst((payload && payload.items) || [])
+    const rows = (payload && payload.rows) || []
+    const first = rows.findIndex((r) => r.item) // the oldest item is always a full card
     const readOnly = !!(payload && payload.readOnly)
     const kids = []
     const head = el('div', 'dtop')
     el('span', 'dtop-title', 'Decide now', head)
-    el('span', 'dtop-n', items.length + ' waiting on you', head)
+    el('span', 'dtop-n', rows.length + ' waiting', head)
     const x = el('button', 'dclose', '◂', head)
     x.type = 'button'
     x.title = 'Close (D)'
@@ -131,14 +160,19 @@
     kids.push(head)
     // the small win at the end of a round: one quiet line, folded by orbit.js after a few seconds; it rises once unless the sky is still
     if (ui.win) kids.push(el('p', 'dwin' + (ui.still ? '' : ' rise'), ui.win))
-    items.forEach((it, i) => kids.push(i === 0 || ui.expanded.has(it.key) || (!readOnly && ui.focus === it.key) ? card(it, ui, act, readOnly, now) : row(it, act, now)))
-    if (!readOnly) kids.push(el('p', 'dkeys', '1 2 3 pick · → next · ← back · Esc close · 6 s to undo'))
-    if (root.replaceChildren) root.replaceChildren(...kids)
+    // only the list scrolls: the head and the keys line stay
+    const list = el('div', 'dlist')
+    rows.forEach(({ item: it, need }, i) => list.appendChild(!it ? plain(need, ui, act, readOnly, now) : i === first || ui.expanded.has(it.key) || (!readOnly && ui.focus === it.key) ? card(it, ui, act, readOnly, now) : row(it, act, now)))
+    kids.push(list)
+    if (!readOnly && first >= 0) kids.push(el('p', 'dkeys', '1 2 3 pick · → next · ← back · Esc close · 6 s to undo'))
+    // patched, not rebuilt (panel/patch.js): a button that draws the same is the same node, so a post never moves focus or hover
+    if (window.OrbitPatch) window.OrbitPatch.patch(root, kids)
+    else if (root.replaceChildren) root.replaceChildren(...kids)
     else {
       root.textContent = ''
       kids.forEach((k) => root.appendChild(k))
     }
   }
 
-  window.OrbitDecide = { render, oldestFirst, AGE }
+  window.OrbitDecide = { render, oldestFirst, askText, AGE }
 })()

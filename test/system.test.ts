@@ -14,10 +14,10 @@ const M = (id: string, name: string, keys: string[]): Moon => ({ id, name, branc
 // What the build before D21 drew for the same input: a body for the worktree plus a body for each agent.
 const oldBodies = (moons: Moon[]) => moons.length + moons.reduce((n, m) => n + m.agents.length, 0)
 
-test('the vault case: one worktree and one agent is exactly one dot, no ring (the old build drew two bodies)', () => {
-  const vault = [M('w1', 'Ingest Notes', ['s1'])]
-  assert.equal(oldBodies(vault), 2) // bad control: the moon-and-moonlet model counts two for one agent
-  const plan = planSystem(vault, 9)
+test('the attic case: one worktree and one agent is exactly one dot, no ring (the old build drew two bodies)', () => {
+  const attic = [M('w1', 'Ingest Notes', ['s1'])]
+  assert.equal(oldBodies(attic), 2) // bad control: the moon-and-moonlet model counts two for one agent
+  const plan = planSystem(attic, 9)
   assert.equal(plan.dots.length, 1)
   assert.equal(plan.rings.length, 0)
   assert.equal(plan.dots[0].ring, null) // orbits the planet directly

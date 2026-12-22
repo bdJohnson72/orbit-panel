@@ -56,36 +56,8 @@ async function sweep(mutate?: Mutate): Promise<Frame[]> {
   return out
 }
 
-// [frames where two parked bots' drawn reach overlaps, the worst overlap in px, parked pairs seen]
-function parkedOverlap(frames: Frame[]) {
-  let bad = 0
-  let worst = 0
-  let pairs = 0
-  for (const f of frames) {
-    const ps = f.bots.filter((b) => b.where === 'park')
-    let m = 0
-    for (let i = 0; i < ps.length; i++)
-      for (let j = i + 1; j < ps.length; j++) {
-        pairs++
-        m = Math.max(m, ps[i].reach + ps[j].reach - Math.hypot(ps[i].x - ps[j].x, ps[i].y - ps[j].y))
-      }
-    if (m > 0.5) bad++
-    worst = Math.max(worst, m)
-  }
-  return { bad, worst, pairs }
-}
-
-test('two bots parked by neighbouring planets keep their drawings (wings and halo) apart (two widths, 40 clocks each)', async () => {
-  const r = parkedOverlap(await sweep())
-  assert.ok(r.pairs >= 70, `only ${r.pairs} parked pairs looked at`)
-  assert.equal(r.bad, 0, `parked bots overlap in ${r.bad} frames, by up to ${r.worst.toFixed(1)} px`)
-})
-
-test('bad control: parking that only keeps off the panel edge piles the two stations up', async () => {
-  const r = parkedOverlap(await sweep(orbitWith(PARK_CLASH, '')))
-  assert.ok(r.bad > 0 && r.worst > 5, `${r.bad} frames, ${r.worst}`)
-})
-const PARK_CLASH = '        if (clash > 0) return PARK_HARD + clash\n'
+// Two bots parked by neighbouring planets keeping their drawings apart is the generic overlap test's now (test/layout-overlap.test.ts:
+// every pair of drawn things, with its bad controls).
 
 const outside = (f: Frame) => f.labels.filter((L) => L.l < 0 || L.r > f.w || L.t < 0 || L.b > f.h)
 test('every bot label stays wholly inside the canvas (two widths, 40 clocks each)', async () => {
@@ -95,11 +67,11 @@ test('every bot label stays wholly inside the canvas (two widths, 40 clocks each
   assert.deepEqual(off, [])
 })
 
-test('bad control: a label centred on its bot with no clamp runs off the edge', async () => {
-  const frames = await sweep(orbitWith(LABEL_CLAMP, 'const xAt = (dx) => cx + dx'))
+test('bad control: labels placed with no panel edge (the layout pass told of none) run off it', async () => {
+  const frames = await sweep(orbitWith(LABEL_PANEL, 'const lab = { panel: null,'))
   assert.ok(frames.some((f) => outside(f).length > 0))
 })
-const LABEL_CLAMP = 'const xAt = (dx) => clamp(cx + dx, pw / 2 + LABEL_EDGE, SW - pw / 2 - LABEL_EDGE)'
+const LABEL_PANEL = 'const lab = { panel: S.zoomId ? null : panel,'
 
 test('idle and paused bots on the rim are drawn at RIM_SCALE (three quarters of the old half size, concept 2); parked bots keep their size; only a rim bot running a subagent is labelled (two widths, 40 clocks each)', async () => {
   const frames = await sweep()

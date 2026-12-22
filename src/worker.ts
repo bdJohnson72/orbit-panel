@@ -13,13 +13,20 @@ import { astronautsOf, botKey, boundProjects, homeOf, liveOf, offSkyOf, withLive
 import type { Astronaut, BotBody, Live, LiveRow, WsHome } from './bots.ts'
 import { checkFresh, choiceKey, choiceMessage, notifyStep, sendArgs, sortWaits, statusText } from './decide.ts'
 import type { NotifyState, Wait } from './decide.ts'
-import { CLI_BINS, beadsAdapter, claudeTasksAdapter, execCli, findTranscript, folderActiveAt, openBotChat, readAsked, readBots, readSubagents, stampOf } from './sources.ts'
+import { agentNeed, botNeed, waitingOn, skyNeeds, type Need } from './needs.ts'
+import { CLI_BINS, beadsAdapter, beadsSetup, claudeAccounts, claudeTasksAdapter, execCli, findTranscript, folderActiveAt, openBotChat, readAsked, readBots, readSubagents, readWorkerHomes, stampOf } from './sources.ts'
 import { sortSubs } from './subagents.ts'
+import { openFinishes } from './finishes.ts'
+import type { SeenAgent } from './finishes.ts'
+import { openHistory } from './history.ts'
+import type { HistorySummary, Ref } from './history.ts'
 import { AWAY_LOG_MS, AWAY_MS, awayLines, changes, rowsOf } from './away.ts'
 import type { AwayCard, AwayEvent, AwayRow } from './away.ts'
 import type { Sub } from './subagents.ts'
+import { applySwitch, askSwitch, claudeRows } from './claude-switch.ts'
+import type { Account, Added } from './claude-switch.ts'
 import type { TodoAdapter, TodoAgent, TodoList } from './todos.ts'
-import type { BotRead, Exec } from './sources.ts'
+import type { BotRead, ClosedReads, Exec } from './sources.ts'
 
 const DONE_FADE_MS = 10 * 60 * 1000 // D9: a done agent fades over 10 min, then is not drawn
 const OUTCOME_KEEP_MS = 3 * 60 * 60 * 1000
@@ -73,19 +80,26 @@ type OrbitSnapshot = {
   inner: OrbitMoon[] // the sun project's worktrees: inner moons around the sun
   planets: OrbitPlanet[]
   bots: BotBody[] // Orca bots (the `bots` setting): stations and satellites on their own ring; empty when the setting is off or the CLI is not there
-  needs: number
+  needs: Need[] // who waits on the person, decided once (src/needs.ts): every reader counts and colours from this alone
   notes: string[] // truncation and other honest caveats
   projects: ProjectChoice[] // every sidebar project, for the control panel's checkboxes
   decide: DecidePayload // the decide-now drawer (Orbit 1.3): what waits on the person, oldest first
+  history: HistorySummary | null // the lifetime counts (src/history.ts); null when nothing is recorded and nothing is wrong
   sources: { down: string | null } // a data source that stopped answering, in words; null while every source answers
-  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; botsNote: string; tilt: number; scenery: boolean; dusk: boolean; labelSize: 'small' | 'default' | 'large'; stuckAfter: number }
+  settings: { center: string; centerLabel: string; centerHidden: boolean; bots: boolean; botsNote: string; tilt: number; scenery: boolean; dusk: boolean; labelSize: 'small' | 'default' | 'large'; sky: 'auto' | 'light' | 'dark'; stuckAfter: number }
 }
 
 // One wait as the drawer shows it: sent = question index -> what went out;
-// note = why the last click sent nothing. readOnly: the panel shows no buttons that act (the AIOS port sets it).
+// note = why the last click sent nothing. readOnly: the panel shows no buttons that act (the second screen's shim sets it).
 type DecideItem = Wait & { sent: Record<string, { label: string; at: number }>; note: string | null }
 type DecidePayload = { on: boolean; items: DecideItem[]; readOnly: boolean }
 type ChooseResult = { mode: 'sent' | 'already' | 'stale' | 'failed' | 'gone' | 'off'; message: string; sent?: { label: string; at: number } }
+
+/** An agent the sky does not draw (outside any project, or a worker's worktree in a hidden project): its needs entry, keyed as a drawn one. */
+function pushAgentNeed(out: Need[], a: RawAgent, wsId: string, idx: number, where: string): void {
+  const n = agentNeed({ key: a.sessionId ?? `${wsId}:${a.terminalId ?? 'x'}:${idx}`, workspaceId: wsId, terminalId: a.terminalId, state: a.state, since: a.stateStartedAt, title: a.title, task: a.task?.title ?? null, agent: a.agent ?? 'agent' }, where)
+  if (n) out.push(n)
+}
 
 /** "Testing · ABC-123" -> "Testing". Claude Code's own titles carry no " · ", so no phase. */
 function phaseOf(title: string | null): string | null {
@@ -113,7 +127,7 @@ export function deactivate(): void {
 }
 
 // Test seams. Orca calls activate(orca) with no second argument; a test passes a fake CLI runner (and where to look for the CLI).
-export type WorkerDeps = { now?: () => number; botsDir?: string; botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number; findTranscript?: (sessionId: string) => Promise<string | null>; subsMs?: number; projectRoots?: string[]; tasksRoots?: string[]; todoAdapters?: TodoAdapter[] }
+export type WorkerDeps = { now?: () => number; botsDir?: string; botExec?: Exec; botBins?: string[]; botPollMs?: number; botStateMs?: number; findTranscript?: (sessionId: string) => Promise<string | null>; subsMs?: number; projectRoots?: string[]; tasksRoots?: string[]; todoAdapters?: TodoAdapter[]; claudeAccounts?: () => Promise<Account[]>; bdBin?: string | null; bdExec?: Exec }
 
 export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   const dp: WorkerDeps = deps && typeof deps === 'object' ? deps : {}
@@ -123,6 +137,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   let fullDirty = true
   let outcomes: Record<string, { outcome: Outcome; at: number }> = {}
   let outcomesLoaded: Promise<void> | null = null
+  let asks: Need[] = [] // the last build's waiting agents and bots, before a bot is joined to its own items (needs.ts waitingOn)
   let last: OrbitSnapshot | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let building: Promise<OrbitSnapshot> | null = null
@@ -154,7 +169,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   const subsOf = (id: string | null | undefined): Sub[] => (id ? (subCache.get(id) ?? []) : [])
   // Each live session's to-do list (src/todos.ts), read on the same timer as its subagents. The first adapter with a list wins; Claude
   // Beads first (when bd and a store are there), then Claude Code's task files.
-  const todoAdapters: TodoAdapter[] = dp.todoAdapters ?? [beadsAdapter(), claudeTasksAdapter(dp.tasksRoots)]
+  const todoAdapters: TodoAdapter[] = dp.todoAdapters ?? [beadsAdapter({ bin: dp.bdBin, exec: dp.bdExec, on: () => config.beads !== false, stores: () => config.beadsStores ?? [] }), claudeTasksAdapter(dp.tasksRoots)]
   const todoCache = new Map<string, TodoList | null>()
   const todoWho = new Map<string, TodoAgent>() // by session: where it runs and its names (set on each build)
   const readTodoOf = async (id: string, now: number): Promise<TodoList | null> => {
@@ -206,6 +221,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       return { ...b, state: v.state, since: v.state === 'idle' ? null : t - 4 * 60_000, astronauts: [...(b.astronauts ?? []), ...f.astronauts], workers: [...b.workers, ...f.workers], subs: sortSubs([...b.subs, ...f.workers]) }
     }
     let s = pb ? { ...s0, bots: s0.bots.map(preview) } : s0
+    // a previewed bot's needs entry follows its previewed state (needs-you: a question asked, unread, from its preview start)
+    if (pb) s = { ...s, needs: [...s.needs.filter((n) => n.kind !== 'bot' || !s0.bots.some((b) => pb[b.name] && n.botId === b.id)), ...skyNeeds({ bots: s.bots.filter((b) => pb[b.name]) })] }
     if (config.previewSubagents) s = previewSubs(s, config.previewSubagents.n, config.previewSubagents.bot)
     const n = Math.min(40, Math.floor(config.previewAgents ?? 0))
     if (n <= 0) return s
@@ -236,7 +253,51 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     const bots = s.bots.map((b, i) => (i === at ? { ...b, subs: [...b.subs, ...fake(b.id)] } : b))
     return { ...s, inner, planets, bots }
   }
-  const withDecide = (s: OrbitSnapshot): OrbitSnapshot => ({ ...padded(s), decide: decidePayload() }) // decide is read at post time: a send changes it with no new build
+  // The decide items and the history are read at post time (a send or a finish changes them with no new build), so the needs are joined to
+  // the items here too: the list, the drawer's rows and the status bar can never say different numbers.
+  const withDecide = (s: OrbitSnapshot): OrbitSnapshot => {
+    const decide = decidePayload()
+    const q = padded({ ...s, needs: asks })
+    const needs = waitingOn(q.needs, decide.items)
+    void updateBar(needs)
+    return { ...q, needs, decide, history: historyNow() }
+  }
+
+  // ---------------------------------------------------------------- the persistent history (src/history.ts, src/finishes.ts)
+  // Fed by every build (the agents listed as done) and every bot poll (the workers' links), panel open or not. A build never waits for it,
+  // and it never throws: with a store that fails, the sky is as it was.
+  const history = openHistory(orca.storage, { now: clock, log: (m) => orca.log(m) })
+  const historyNow = (): HistorySummary | null => {
+    const h = history.summary()
+    return h.total || h.note ? h : null
+  }
+  let lists: { projects: Ref[]; workspaces: { id: string; path: string; projectId?: string | null }[] } | null = null // as the last build read them
+  /** The project a worker ran in: its worktree's, or once that is gone the one its workspace id names ("<project id>::<path>"). */
+  const projectOf = (workspace: string): Ref | null => {
+    const id = homeOf(workspace, lists?.workspaces ?? [])?.projectId ?? workspace.split('::')[0]
+    const p = lists?.projects.find((q) => q.id === id)
+    return p ? { id: p.id, name: p.name } : null
+  }
+  const postLast = (): void => {
+    if (last) orca.panels.post('orbit.snapshot', withDecide(last) as never)
+  }
+  const finishes = openFinishes(history, { now: clock, projectOf, changed: postLast })
+  const closedReads: ClosedReads['seen'] = new Map()
+  const botsComing = (): boolean => botsOn() && botCache.absentUntil <= clock()
+  const quietly = (p: Promise<unknown>): Promise<void> => p.then(() => {}, (e) => orca.log(`history: ${String(e)}`))
+  // One day's finishes (the constellation's stars), or with no day only the counts of every day.
+  orca.panels.handle('orbit.history.get', async (input: any) => {
+    await quietly(finishes.again(botsComing()))
+    return { summary: history.summary(), days: Object.fromEntries(history.counts()), items: typeof input?.day === 'string' ? history.day(input.day) : [] } as never
+  })
+  // The gear's Clear history, after its own confirm step; without `confirm` nothing is cleared.
+  orca.panels.handle('orbit.history.clear', async (input: any) => {
+    if (input?.confirm !== true) return { ok: false, message: 'Clearing the history needs a confirmation.' } as never
+    const ok = await history.clear()
+    orca.log(ok ? 'history: cleared' : 'history: could not be cleared')
+    postLast()
+    return { ok, message: ok ? 'History cleared.' : 'Orca did not take the change: the history may not be fully cleared. Try again.' } as never
+  })
 
   // ---------------------------------------------------------------- Orca bots (the `bots` setting, on by default)
   const botsOn = (): boolean => config.bots !== false // only a stored false is off; unset, or a true stored before the default flipped, is on
@@ -259,7 +320,9 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         return
       }
       if (botCache.absentUntil > clock()) return // no CLI with bots here: asked again later, not every tick
-      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec, homes: workerHomes, botsDir: dp.botsDir })
+      await quietly(history.load())
+      const began = clock()
+      const r = await readBots({ now: Date.now(), bins: dp.botBins ?? CLI_BINS, exec: dp.botExec, homes: workerHomes, botsDir: dp.botsDir, closed: { seen: closedReads, since: history.since() } })
       if (!botsOn()) return // switched off while the CLI ran
       if ((r.error ?? '') !== botCache.logged) {
         botCache.logged = r.error ?? ''
@@ -272,6 +335,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         botCache.waits = sortWaits(r.waits)
         pruneSent(botCache.waits)
       }
+      await noteWorkers(r, began)
       await afterDecide()
       const sig = JSON.stringify([r.bodies, note, botCache.waits, botCache.downSince])
       botCache.bin = r.bin
@@ -282,6 +346,21 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       schedule()
     } catch (e) {
       orca.log(`bots poll failed: ${String(e)}`)
+    }
+  }
+  // The history's half of a good poll: what each worker link says, with its project (its worktree looked up when it was never seen live).
+  async function noteWorkers(r: BotRead, began: number): Promise<void> {
+    if (r.error || !r.bin) return
+    try {
+      const lost = r.links.filter((l) => !l.home && finishes.wanted(l))
+      if (lost.length) {
+        const homes = await readWorkerHomes(r.bin, dp.botExec)
+        for (const l of lost) l.home = homes.get(l.id)
+      }
+      if (r.links.length && !lists) await readLists()
+      await finishes.workers(r.links, began)
+    } catch (e) {
+      orca.log(`history: ${String(e)}`)
     }
   }
   // A bot is red because its newest chat message asked something (BotBody.asked, read by the 45 s poll). Once the person answers, that
@@ -343,27 +422,30 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     })
     return { on: true, items, readOnly: false }
   }
-  // The status bar count and the desktop notification, after each bot poll (the worker keeps running with no panel open).
-  async function afterDecide(): Promise<void> {
-    await loadConfig()
-    const waits = botsOn() ? botCache.waits : []
+  // The status bar: the same list the panel is posted. Orca is told only when it reads differently.
+  async function updateBar(needs: Need[]): Promise<void> {
     const bar = {
       id: 'decide',
-      text: statusText(waits.length),
-      tone: waits.length ? ('warning' as const) : ('neutral' as const),
-      tooltip: (waits.length ? 'Waiting on you: ' + waits.map((w) => `${w.bot} · ${w.title}`).join('; ') : 'Nothing waits on you.').slice(0, 256)
+      text: statusText(needs.length),
+      tone: needs.length ? ('warning' as const) : ('neutral' as const),
+      tooltip: (needs.length ? 'Waiting on you: ' + needs.map((n) => n.label).join('; ') : 'Nothing waits on you.').slice(0, 256)
     }
     const sig = JSON.stringify(bar)
-    if (sig !== barSig) {
-      try {
-        await orca.host.call('statusBar.update', bar)
-        barSig = sig
-      } catch (e) {
-        orca.log(`status bar: ${String((e as Error).message ?? e)}`)
-        barSig = sig // an Orca with no status bar says so once
-      }
+    if (sig === barSig) return
+    barSig = sig // before the call: an Orca with no status bar says so once, and two posts in a row send one update
+    try {
+      await orca.host.call('statusBar.update', bar)
+    } catch (e) {
+      orca.log(`status bar: ${String((e as Error).message ?? e)}`)
     }
+  }
+  // The status bar count and the desktop notification, after each bot poll (the worker keeps running with no panel open). The notification is
+  // for bot items only.
+  async function afterDecide(): Promise<void> {
+    await loadConfig()
+    await updateBar(waitingOn(asks, decidePayload().items))
     if (!botsOn()) return
+    const waits = botCache.waits
     const was = JSON.stringify(notify.told)
     const r = notifyStep(notify, waits, clock())
     notify.told = r.state.told
@@ -446,7 +528,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     return p
   }
   if (botTimer) clearInterval(botTimer) // an activate() after another must not leave the old timer running
-  botTimer = setInterval(() => void pollBots(), Math.max(BOT_POLL_MIN_MS, dp.botPollMs ?? BOT_POLL_MS))
+  botTimer = setInterval(() => void pollBots().then(() => quietly(finishes.again(botsComing()))), Math.max(BOT_POLL_MIN_MS, dp.botPollMs ?? BOT_POLL_MS))
   if (botStateTimer) clearInterval(botStateTimer)
   botStateTimer = setInterval(() => {
     if (!botsOn()) return
@@ -522,6 +604,27 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     orca.panels.post('orbit.snapshot', withDecide(s) as never)
     return { config } as never
   })
+  // What the gear's To-do lists section draws. Asked when the gear opens and after a change there, so no snapshot looks for a store.
+  orca.panels.handle('orbit.todo.sources', async () => {
+    await loadConfig()
+    const { projects } = (await orca.host.call('project.list', {})) as { projects: { name: string; path: string; hidden?: boolean }[] }
+    const beads = await beadsSetup({ on: config.beads !== false, pairs: config.beadsStores ?? [], projects: projects.filter((p) => !p.hidden && p.path), bin: dp.bdBin })
+    const got = await claudeRows(await accountsOf(), await addedNow())
+    await orca.storage.set(ADDED, got.added as never)
+    return { beads, claude: got.rows } as never
+  })
+  // A flip of a Claude switch, in two calls: with no token, what it would change (the confirm); with the confirm's token, the change.
+  const ADDED = 'todo.claude' // the files Orbit added its line to
+  const accountsOf = dp.claudeAccounts ?? (() => claudeAccounts())
+  const addedNow = async (): Promise<Added> => ((await orca.storage.get(ADDED)) as Added | null) ?? {}
+  orca.panels.handle('orbit.todo.claude', async (input: any) => {
+    const all = await accountsOf()
+    const a = all.find((x) => x.dir === input?.id)
+    if (!a || typeof input?.on !== 'boolean') return { ok: false, message: 'Not changed: no such account.' } as never
+    if (typeof input.token !== 'string') return (await askSwitch(a, input.on, all.some((x) => x.orca))) as never
+    const stamp = new Date(clock()).toISOString().replace(/[-:.]/g, '')
+    return (await applySwitch(a, input.on, input.token, await addedNow(), (next) => orca.storage.set(ADDED, next as never) as Promise<void>, stamp)) as never
+  })
   // Holds the panel's virtual clock at t seconds (a screenshot of planets lined up); t null or missing lets it run again.
   orca.panels.handle('orbit.clock.set', async (input: any) => {
     const t = typeof input?.t === 'number' && Number.isFinite(input.t) ? input.t : null
@@ -587,6 +690,15 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, items.length) }, run))
   }
 
+  async function readLists() {
+    const [pl, wl] = await Promise.all([
+      orca.host.call('project.list', {}),
+      orca.host.call('workspace.list', { includeStatus: true })
+    ])
+    lists = { projects: pl.projects, workspaces: wl.workspaces }
+    return [pl, wl] as const
+  }
+
   async function build(full: boolean): Promise<OrbitSnapshot> {
     await loadOutcomes()
     await loadConfig()
@@ -596,10 +708,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     }
     const now = Date.now()
     const notes: string[] = []
-    const [pl, wl] = await Promise.all([
-      orca.host.call('project.list', {}),
-      orca.host.call('workspace.list', { includeStatus: true })
-    ])
+    const [pl, wl] = await readLists()
     if (pl.truncated) notes.push('project list truncated by Orca')
     if (wl.truncated) notes.push('workspace list truncated by Orca')
     const sidebarProjects = pl.projects.filter((p) => !p.hidden) // hidden in Orca's sidebar: never drawn (D7)
@@ -637,6 +746,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         agentCache.delete(w.id)
       }
     })
+
+    void quietly(finishes.agents(workspaces.flatMap((w) => doneAgents(w, agentCache.get(w.id) ?? [], projects)), botsComing()))
 
     // Subagents: the sessions not read yet are read now; the subs timer re-reads the rest.
     subSessions = [...new Set(read.flatMap((w) => sessionsOf(agentCache.get(w.id) ?? [], now)))]
@@ -680,13 +791,15 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     const planets = new Map<string, OrbitPlanet>()
     const inner: OrbitMoon[] = []
     let sunAgent: OrbitAgent | null = null
-    let needs = 0
+    const needs: Need[] = []
     let outside = 0 // agents in a workspace with no project: not drawn (planets are projects only), but counted in the header
     const homes: WsHome[] = [] // where each visible workspace is drawn, for the bots' astronauts (bots.ts astronautsOf)
     const projectName = new Map(pl.projects.map((p) => [p.id, p.name]))
     for (const w of offSkyWorkspaces) {
       const raw = agentCache.get(w.id) ?? []
       homes.push({ id: w.id, path: w.path, activeAt: folderAt.get(w.path)?.at ?? null, planet: null, project: (w.projectId && projectName.get(w.projectId)) || w.name, agents: raw.map((a) => ({ state: a.state, terminalId: a.terminalId, since: a.stateStartedAt, activeAt: (a.sessionId && activeAt.get(a.sessionId)) || null, todo: todoOf(a.sessionId) })) })
+      // a bot's worker in a hidden project's worktree is not drawn, but its rail row is (bots[].offSky): a blocked one needs the person
+      raw.forEach((a, idx) => pushAgentNeed(needs, a, w.id, idx, (w.projectId && projectName.get(w.projectId)) || w.name))
     }
     // the worktrees a bot's live workers run in (their Claude project folders say when each last wrote; the subs timer re-reads them)
     const wsPaths = new Set(workspaces.map((w) => w.path))
@@ -706,8 +819,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
           for (const a of raw) {
             if (a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) continue
             outside++
-            if (a.state === 'blocked' || a.state === 'waiting') needs++
           }
+          raw.forEach((a, idx) => !(a.state === 'done' && now - a.stateStartedAt > DONE_FADE_MS) && pushAgentNeed(needs, a, w.id, idx, ''))
         }
         continue
       }
@@ -757,9 +870,11 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         planet.moons.push(moon)
       }
     }
-    for (const a of [sunAgent, ...inner.flatMap((m) => m.agents), ...[...planets.values()].flatMap((p) => p.moons.flatMap((m) => m.agents))]) {
-      if (a && (a.state === 'blocked' || a.state === 'waiting')) needs++
-    }
+    const drawnNeeds = [
+      ...[sunAgent, ...inner.flatMap((m) => m.agents)].map((a) => a && agentNeed(a, '')),
+      ...[...planets.values()].flatMap((p) => p.moons.flatMap((m) => m.agents.map((a) => agentNeed(a, p.name))))
+    ].filter((n): n is Need => n !== null)
+    needs.unshift(...drawnNeeds)
     // Each bot's state, from its folder workspace's agents and status (bots.ts liveOf); the workspace's name is the bot's name.
     const botRows = new Map<string, LiveRow[]>()
     for (const w of botWorkspaces) {
@@ -789,7 +904,12 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       return p && planetForProject(p, roots, spec.projectId) ? `p:${id}` : null
     }
     const bots = botsOn() ? withLive(botCache.items, botLive).map((b) => ({ ...b, workers: b.workers.map(bare), astronauts: astronautsOf(b.workers, homes), offSky: offSkyOf(b.workers, homes), subs: sortSubs([...b.workers.map(bare), ...(botSubs.get(botKey(b.name)) ?? [])]), projects: boundProjects(b.projects.map((p) => p.id), pl.projects, planetOf) })) : []
-    needs += bots.filter((b) => b.state === 'needs-you').length
+    for (const b of bots) {
+      const n = botNeed(b, botLive.get(botKey(b.name)))
+      if (n) needs.push(n)
+    }
+    const decide = decidePayload()
+    asks = needs
     // D7: every sidebar-visible project is a planet, busy or idle. Hidden projects were
     // dropped above; the sun's project and scratch runs are not planets (D18). An idle one is drawn small and dim, in the slot its name sorts to.
     for (const p of projects) {
@@ -811,17 +931,29 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       inner,
       planets: all.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
       bots,
-      needs,
+      needs: waitingOn(needs, decide.items),
       notes,
       projects: projectChoices(sidebarProjects, config.hiddenProjects ?? [], config.sunRoots ?? []),
       // a project given by name or folder is shown as its id, so the gear list's select finds the option
-      decide: decidePayload(),
+      decide,
+      history: historyNow(),
       sources: { down: botsOn() && botCache.downSince !== null ? `Orca CLI not answering since ${hhmm(botCache.downSince)}` : null },
-      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: botsOn(), botsNote: botsOn() ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false, dusk: config.dusk !== false, labelSize: config.labelSize ?? 'default', stuckAfter: config.stuckAfter ?? STUCK_AFTER_MIN }
+      settings: { center: parsedCenter.kind === 'project' && first.projectId ? `project:${first.projectId}` : (config.center ?? 'none'), centerLabel: config.centerLabel ?? '', centerHidden: vis.centerHidden, bots: botsOn(), botsNote: botsOn() ? botCache.note : '', tilt: config.tilt ?? 0, scenery: config.scenery !== false, dusk: config.dusk !== false, labelSize: config.labelSize ?? 'default', sky: config.sky ?? 'auto', stuckAfter: config.stuckAfter ?? STUCK_AFTER_MIN }
     }
     last = snap
     noteChanges(snap)
     return snap
+  }
+
+  /** A workspace's agents that ended their turn, for the history: how (only an outcome heard since that turn began), and the card's title. */
+  function doneAgents(w: { id: string; path: string; projectId?: string | null }, agents: RawAgent[], projects: Ref[]): SeenAgent[] {
+    const p = projects.find((q) => q.id === w.projectId)
+    return agents.flatMap((a) => {
+      const id = a.sessionId ?? a.terminalId
+      if (a.state !== 'done' || !id) return []
+      const o = a.sessionId ? outcomes[a.sessionId] : undefined
+      return [{ id: 'a:' + id, at: a.stateStartedAt, path: w.path, outcome: o && o.at >= a.stateStartedAt ? o.outcome : null, title: a.task?.title || a.title || `${a.agent ?? 'agent'} agent`, project: p ? { id: p.id, name: p.name } : null }]
+    })
   }
 
   // ---------------------------------------------------------------- since you left (the away card, src/away.ts)
@@ -867,7 +999,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       snapshot(false)
         .then(async (s) => {
                 orca.panels.post('orbit.snapshot', withDecide(s) as never)
-          orca.log(`posted snapshot after event (${s.needs} need you)`)
+          orca.log(`posted snapshot after event (${s.needs.length} need you)`)
         })
         .catch((e) => orca.log(`snapshot failed: ${String(e)}`))
     }, DEBOUNCE_MS)
@@ -931,4 +1063,6 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     orca.panels.post('orbit.motion', { motion } as never)
     return { motion } as never
   })
+  // One build at the start, so the status bar counts an agent that already waits before any panel opens or any agent changes, bots on or off.
+  schedule()
 }
