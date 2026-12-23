@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.1 (2026-12-23)
+
+Fixed:
+
+- **An answer you gave no longer counts as waiting on you.** Once Orbit has handed your choice to the bot, the item leaves the number in the header, on the star, in the drawer and in the status bar. Its row stays at the bottom of the drawer and says what is true: "Handed «Both» to Lead at 9:22. Lead has not taken it yet." It goes when the bot moves the item on.
+- **An answer no bot took says so.** Orbit can hand your choice to a bot, but only the bot can record it on its item, and a careful one may not act on it. After 7 minutes with no sign from the bot, the item counts as waiting again and its row has one button, **Answer in Orca**, which opens the item in Orca, where your answer is recorded as yours. A bot that writes on the item gets more time, 15 minutes from your answer at most. On macOS the button opens the item itself; on Windows and Linux it opens the chat that owns it, and the row names the item.
+- **An answered card no longer says what a click would do.** "a click hands your choice to ..." is gone once there is nothing left to pick.
+
+Changed:
+
+- **The message to the bot is plainer.** It says that you pressed the answer in Orbit, that Orca has not recorded it, that a reply does not reach Orbit, and that a bot that will not act on it should leave the item waiting on you, so that Orbit can send you to Orca.
+
+Access is unchanged from 1.6.0. On macOS, a click on **Answer in Orca** runs the system's `open` with a link to that item in Orca.
+
 ## 1.6.0 "Starfire" (2026-12-23)
 
 A star in the middle that burns with what waits on you, planets on orbits round it, and bots that keep their seats while they work. Orbit asks for no new access, and your settings carry over.

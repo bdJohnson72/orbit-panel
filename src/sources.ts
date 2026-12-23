@@ -516,3 +516,14 @@ export async function openBotChat(opts: { bin: string; chat: string; name: strin
   if (done.ok) return { ok: true, message: 'Opened its chat.' }
   return { ok: false, message: r.code === 0 || r.stdout.trim() ? done.error : `The CLI failed (${r.code}).` }
 }
+
+/** "Answer in Orca": the item itself, with its question's buttons, by Orca's own link (`orca://bot/<bot id>?botItem=<n>`; seen to land there
+ * 2026-12-23). The CLI has no command for it, so macOS opens the link; elsewhere, or when it does not open, the chat that owns the item. */
+export async function openBotItem(opts: { bin: string; botId: string; number: number; chat: string | null; name: string; exec?: Exec }): Promise<{ ok: boolean; message: string }> {
+  if (process.platform === 'darwin') {
+    const r = await (opts.exec ?? execCli)('/usr/bin/open', [`orca://bot/${encodeURIComponent(opts.botId)}?botItem=${opts.number}`])
+    if (r.code === 0) return { ok: true, message: `Opened item ${opts.number}.` }
+  }
+  if (!opts.chat) return { ok: false, message: `Orca did not open item ${opts.number}: open it from ${opts.name}'s chat.` }
+  return openBotChat({ bin: opts.bin, chat: opts.chat, name: opts.name, exec: opts.exec })
+}

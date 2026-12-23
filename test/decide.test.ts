@@ -18,6 +18,7 @@ test('waits: only needs_you items, each question with its option labels and the 
     number: 7,
     title: 'Garden guide pages',
     since: T0 - 2 * 86_400_000,
+    chat: 'chat-atlas',
     questions: [
       { prompt: 'How should the steps be marked?', options: ['Number 1 to n', 'No numbers', 'Phase numbers'], rec: 0 },
       { prompt: 'Copy the tabs to the other pages now?', options: ['Copy now', 'After the review'], rec: 1 }
@@ -60,6 +61,15 @@ test('the message: item, question, the exact option label and the time; the comm
   assert.match(m.body, /Choice: «Behind a flag»/)
   assert.match(m.body, new RegExp('Time: ' + new Date(T0).toISOString().slice(0, 10)))
   assert.deepEqual(sendArgs('bot-sage', 3, m.subject), ['orchestration', 'send', '--from', 'orbit', '--to', 'bot:bot-sage', '--item', '3', '--type', 'handoff', '--subject', 'Orbit · choice · item 3', '--body-file', '-'])
+})
+
+test('the mail tells a careful bot the truth: Orca has not recorded this, a reply is lost, and what to do when it will not act', () => {
+  const { body } = choiceMessage({ number: 3, title: 'T', prompt: 'P?', label: 'L', at: T0 })
+  assert.match(body, /one click in Orbit/)
+  assert.match(body, /Orca has not recorded it/)
+  assert.match(body, /If you act on it, record it on item 3 as your owner's answer/)
+  assert.match(body, /If you will not act on it, leave item 3 at Needs you with its question/)
+  assert.match(body, /A reply to this mail does not reach Orbit/)
 })
 
 test('status bar text', () => {

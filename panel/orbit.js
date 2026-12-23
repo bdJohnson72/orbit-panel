@@ -1983,7 +1983,7 @@ function cardHtml(b, own) {
 const CARD_ASKS = 3
 function waitCardHtml(b, esc, crew) {
   const x = b.bot
-  const mine = OrbitDecide.oldestFirst(decideItems().filter((it) => it.botId === x.id))
+  const mine = botItems(x)
   const askOf = (w) => (w.questions[Math.max(0, firstOpenQi(w))] || {}).prompt || w.title
   const own = NEED.need('bot:' + x.id) // its own ask, when it holds no item
   const asks = mine.length ? mine.map(askOf) : own ? [OrbitDecide.askText(own)] : []
@@ -2210,7 +2210,7 @@ cv.addEventListener('click', async (ev) => {
 // A click on the star, or Enter on its button. Something waits: the drawer, on the oldest (again: closed). Nothing waits: out of a zoom,
 // or what a set sun does (its agent's terminal, else its card, pinned); the bare star does nothing.
 function starGo() {
-  if (S.star.n) return toggleDecide()
+  if (S.star.n || S.decideOpen) return toggleDecide()
   const sun = S.byId.get('sun')
   if (S.zoomId) return zoom(null)
   if (!sun.hidden) return sun.agent ? agentGo(sun) : pinCard(sun, '')
@@ -2713,7 +2713,7 @@ function buildSettings(rows) {
   SET.stuckAfter = stuckAfter
   el('p', 'set-hint', 'While you were away: when Orbit has not been on screen for 15 minutes or more, a card on top of the rail says what changed meanwhile, one line per kind (finished, failed in red, new waits, went idle, and a worker still stuck, listed once). Click a line to show only those in the sky. × or a minute folds it to one line until you are next away.', sb)
   el('p', 'set-hint', 'A worker that is working but has written nothing to its session (no message, no tool call) and changed no status for this long counts as stuck: its diamond turns hollow and amber, at its bot and by its planet, its row tops its card in the rail with "no progress 42m", and the scoreboard says how many. Nothing moves or blinks. 5 to 240 minutes; 20 by default.', sb)
-  el('p', 'set-hint', 'Decide now (D): a click on an option shows "Handing «option» to <bot>… undo" for 6 s, then hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. Undo in those 6 s sends nothing; closing the drawer or the panel does not cancel it. A round from the keys: with the drawer open, 1, 2, 3… pick an option on the focused wait, → or Enter moves to the next, ← back, Esc closes; no key opens a chat. "Open chat ↗" on a card is the only thing in the drawer that opens a chat. Orbit never types into a terminal.', sb)
+  el('p', 'set-hint', 'Decide now (D): a click on an option shows "Handing «option» to <bot>… undo" for 6 s, then hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. Undo in those 6 s sends nothing; closing the drawer or the panel does not cancel it. A round from the keys: with the drawer open, 1, 2, 3… pick an option on the focused wait, → or Enter moves to the next, ← back, Esc closes; no key opens a chat. "Open chat ↗" on a card opens that bot\'s chat. An answer you gave is not counted; if the bot has not taken it after 7 minutes (15 at most) it counts again, with "Answer in Orca" to open the item there. Orbit never types into a terminal.', sb)
 
   // to-do lists: where a worker's list comes from
   const st = el('div', 'set-sec', null, body)
@@ -3190,7 +3190,7 @@ function sendDecide(key, qi, label) {
     renderDecide()
     try {
       const r = await orca.plugin.request('orbit.decide.choose', { key, qi, label })
-      decideUi.msg[key] = (r && r.message) || ''
+      decideUi.msg[key] = r && r.sent ? '' : (r && r.message) || '' // sent: the handed line says it, and keeps saying it truly
       if (r && r.sent) decideUi.handed.set(pendKey(key, qi), r.sent) // shown as handed before the next snapshot says so
     } catch (e) {
       decideUi.msg[key] = 'Nothing was sent: ' + (e.message || e.code || 'the worker did not answer') + '.'
@@ -3235,7 +3235,7 @@ function undoDecide(it, qi) {
 const DECIDE_WIN_MS = 8000
 const chosen = (it, qi) => !!((it.sent && it.sent[String(qi)]) || [decideUi.pending, decideUi.flying, decideUi.handed].some((m) => m.has(pendKey(it.key, qi))))
 const firstOpenQi = (it) => it.questions.findIndex((_, qi) => !chosen(it, qi))
-const decideList = () => OrbitDecide.oldestFirst(decideItems())
+const decideList = () => OrbitDecide.oldestFirst(decideItems().filter((it) => !it.handed)) // a handed answer has nothing left to pick
 const decideFocused = () => decideList().find((it) => it.key === decideUi.focus) || null
 function decideMove(d) {
   const list = decideList()
@@ -3300,14 +3300,18 @@ const decideItems = () => (S.snap && S.snap.decide && S.snap.decide.on !== false
 // The drawer's rows: snapshot.needs in its order, so the star, the drawer's head and the scoreboard all show this list's length. An entry
 // with a decide item is that item's card or row; an agent, or a bot that asks with no item, is a plain row.
 const waitingRows = () => NEED.list
+// Below them, not counted: the answers handed to a bot that has not taken them yet (item.handed, and not in snapshot.needs).
 function drawerRows() {
   const items = new Map(decideItems().map((it) => ['item:' + it.key, it]))
-  return waitingRows().map((need) => (items.has(need.id) ? { item: items.get(need.id) } : { need }))
+  const handed = OrbitDecide.oldestFirst(decideItems().filter((it) => it.handed && !NEED.need('item:' + it.key)))
+  return [...waitingRows().map((need) => (items.has(need.id) ? { item: items.get(need.id) } : { need })), ...handed.map((item) => ({ item }))]
 }
+/** The bot's items that wait on the person, oldest first. */
+const botItems = (x) => OrbitDecide.oldestFirst(decideItems().filter((it) => it.botId === x.id && NEED.need('item:' + it.key)))
 function toggleDecide(open) {
   const want = open === undefined ? !S.decideOpen : !!open
   const was = !!S.decideOpen
-  S.decideOpen = want && waitingRows().length > 0
+  S.decideOpen = want && drawerRows().length > 0
   if (S.decideOpen && !was) {
     // a new round: on the oldest open wait (renderDecide picks it)
     S.decideRound = { start: Date.now(), decided: new Map(), done: false, foldTimer: null }
@@ -3385,7 +3389,7 @@ $('star').addEventListener('blur', () => {
 function renderDecide() {
   const items = decideItems()
   const box = $('decide')
-  if (!waitingRows().length) S.decideOpen = false
+  if (!drawerRows().length) S.decideOpen = false
   fitDrawer()
   renderStar()
   const inside = !S.decideOpen && !box.hidden && box.contains(document.activeElement)
@@ -3395,15 +3399,15 @@ function renderDecide() {
   const live = new Set(items.map((i) => i.key))
   for (const k of [...decideUi.expanded]) if (!live.has(k)) decideUi.expanded.delete(k)
   for (const k of [...decideUi.handed.keys()]) if (!live.has(k.slice(0, k.lastIndexOf('|')))) decideUi.handed.delete(k)
-  if (!live.has(decideUi.focus)) {
-    const list = OrbitDecide.oldestFirst(items)
+  const list = decideList()
+  if (!list.some((it) => it.key === decideUi.focus)) {
     const first = list.find((it) => firstOpenQi(it) >= 0) || list[0]
     decideUi.focus = first ? first.key : null
   }
   decideUi.win = roundWin(items)
   decideUi.still = !!S.reduced
   box.style.width = drawerWidth() + 'px'
-  OrbitDecide.render(box, { rows: drawerRows(), readOnly: !!(S.snap.decide && S.snap.decide.readOnly) }, decideUi, {
+  OrbitDecide.render(box, { rows: drawerRows(), n: waitingRows().length, readOnly: !!(S.snap.decide && S.snap.decide.readOnly) }, decideUi, {
     close: () => toggleDecide(false),
     expand: (it) => {
       decideUi.expanded.add(it.key)
@@ -3412,7 +3416,8 @@ function renderDecide() {
     choose: (it, qi, label) => pickDecide(it, qi, label),
     undo: (it, qi) => undoDecide(it, qi),
     open: (it) => openDecideChat(it),
-    chat: (need) => openNeedChat(need)
+    chat: (need) => openNeedChat(need),
+    answer: (it) => openDecideChat(it, true)
   }, Date.now())
   markMore()
 }
@@ -3428,7 +3433,7 @@ $('decide').addEventListener('scroll', markMore, true) // the list's own scroll 
 // that does not need you has none here, so a click on it opens its chat as before.
 function botWait(x) {
   if (!NEED.bot(x)) return null
-  const mine = OrbitDecide.oldestFirst(decideItems().filter((it) => it.botId === x.id))
+  const mine = botItems(x)
   return mine.find((it) => firstOpenQi(it) >= 0) || mine[0] || null
 }
 // A click on a bot that needs you: the drawer opens on its item, as a full card and the focus of the round; nothing navigates.
@@ -3445,14 +3450,15 @@ function seeFocus() {
   const c = $('decide').querySelector('[data-focus]')
   if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' })
 }
-// the only control in the drawer that navigates ("Open chat ↗", never a key): the same call as a click on the bot in the sky
-async function openDecideChat(it) {
+// the card controls that navigate, never a key: "Open chat ↗", the same call as a click on the bot in the sky,
+// and "Answer in Orca" on an answer nobody took: the item itself, with Orca's own buttons (key names it)
+async function openDecideChat(it, item) {
   if (!it || S.snap.decide.readOnly) return
   try {
-    const r = await orca.plugin.request('orbit.bot.open', { id: it.botId })
-    decideUi.msg[it.key] = r && r.ok ? '' : (r && r.message) || 'Could not open its chat.'
+    const r = await orca.plugin.request('orbit.bot.open', item ? { id: it.botId, key: it.key } : { id: it.botId })
+    decideUi.msg[it.key] = r && r.ok ? '' : (r && r.message) || 'Could not open ' + (item ? 'it' : 'its chat') + '.'
   } catch (e) {
-    decideUi.msg[it.key] = 'Could not open its chat: ' + (e.message || e.code || 'the worker did not answer') + '.'
+    decideUi.msg[it.key] = 'Could not open ' + (item ? 'it' : 'its chat') + ': ' + (e.message || e.code || 'the worker did not answer') + '.'
   }
   renderDecide()
 }

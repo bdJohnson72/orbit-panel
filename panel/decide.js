@@ -92,6 +92,7 @@
     })
     const msg = (ui.msg && ui.msg[it.key]) || it.note
     if (msg) el('p', 'dnote', msg, c)
+    if (!readOnly && !it.questions.some((_, qi) => isOpen(qi)) && n) return c // nothing left to click here
     const foot = readOnly ? 'Answer in Orca: this view only shows what waits' : '→ a click hands your choice to ' + it.bot + ' after 6 s (undo till then); you stay where you are'
     el('p', 'dfoot' + (readOnly ? '' : ' sends'), foot, c)
     return c
@@ -125,6 +126,19 @@
     return r
   }
 
+  // An answered item whose bot has not moved it on (it.handed, the worker's word: src/needs.ts handedOf). Until it is late there is nothing
+  // for the person to do, so no button. Late, the answer pressed in Orca is the one Orca records itself: that is the one button.
+  function handedRow(it, ui, act, readOnly, now) {
+    const late = it.handed.late
+    const labels = it.questions.map((_, qi) => '«' + it.sent[String(qi)].label + '»').join(' and ')
+    const { r, by } = rowOf(late ? 'late' : 'handed', it.key, it.questions.length > 1 ? it.title : it.questions[0].prompt, it.bot, '')
+    el('p', late ? 'dnote' : 'dgave', late ? it.bot + ' has not taken ' + labels + ' after ' + Math.floor((now - it.handed.at) / 60000) + ' min. Answer item ' + it.number + ' in Orca.' : 'Handed ' + labels + ' to ' + it.bot + ' at ' + hhmm(it.handed.at) + '. ' + it.bot + ' has not taken it yet.', r)
+    if (late && !readOnly) rowBtn(by, 'Answer in Orca', 'answer', it.key, () => act.answer(it))
+    const msg = late && ui.msg && ui.msg[it.key]
+    if (msg) el('p', 'dnote', msg, r)
+    return r
+  }
+
   // what a bot that asks with no item wants, from its snapshot.needs entry (its hover card says it too)
   const askText = (n) => (n.reason === 'asked' ? 'Asked you something in its chat' : 'Waits for you in its chat')
 
@@ -140,18 +154,18 @@
     return r
   }
 
-  // root: the drawer element. payload: { rows, readOnly }, rows in the order of snapshot.needs, each { item } (a decide item) or { need }
-  // (a plain row). ui: { expanded: Set of keys, busy, msg, pending: Map 'key|qi' -> { label },
+  // root: the drawer element. payload: { rows, n, readOnly }, rows in the order of snapshot.needs, each { item } (a decide item) or { need }
+  // (a plain row), then the handed items that wait on their bot. n: how many wait on the person. ui: { expanded: Set of keys, busy, msg, pending: Map 'key|qi' -> { label },
   // handed: Map 'key|qi' -> { label, at } (sent, the snapshot not yet caught up), focus: the round's key, win: the small win line or null,
-  // still: the sky is still (the win line does not rise) }. act: { close(), expand(it), choose(it, qi, label), undo(it, qi), open(it), chat(need) }.
+  // still: the sky is still (the win line does not rise) }. act: { close(), expand(it), choose(it, qi, label), undo(it, qi), open(it), chat(need), answer(it) }.
   function render(root, payload, ui, act, now) {
     const rows = (payload && payload.rows) || []
-    const first = rows.findIndex((r) => r.item) // the oldest item is always a full card
+    const first = rows.findIndex((r) => r.item && !r.item.handed) // the oldest item with something to answer is always a full card
     const readOnly = !!(payload && payload.readOnly)
     const kids = []
     const head = el('div', 'dtop')
     el('span', 'dtop-title', 'Decide now', head)
-    el('span', 'dtop-n', rows.length + ' waiting', head)
+    el('span', 'dtop-n', payload && payload.n ? payload.n + ' waiting' : 'nothing waits on you', head)
     const x = el('button', 'dclose', '◂', head)
     x.type = 'button'
     x.title = 'Close (D)'
@@ -162,7 +176,12 @@
     if (ui.win) kids.push(el('p', 'dwin' + (ui.still ? '' : ' rise'), ui.win))
     // only the list scrolls: the head and the keys line stay
     const list = el('div', 'dlist')
-    rows.forEach(({ item: it, need }, i) => list.appendChild(!it ? plain(need, ui, act, readOnly, now) : i === first || ui.expanded.has(it.key) || (!readOnly && ui.focus === it.key) ? card(it, ui, act, readOnly, now) : row(it, act, now)))
+    const draw = ({ item: it, need }, i) => {
+      if (it && it.handed) return handedRow(it, ui, act, readOnly, now)
+      if (!it) return plain(need, ui, act, readOnly, now)
+      return i === first || ui.expanded.has(it.key) || (!readOnly && ui.focus === it.key) ? card(it, ui, act, readOnly, now) : row(it, act, now)
+    }
+    rows.forEach((r, i) => list.appendChild(draw(r, i)))
     kids.push(list)
     if (!readOnly && first >= 0) kids.push(el('p', 'dkeys', '1 2 3 pick · → next · ← back · Esc close · 6 s to undo'))
     // patched, not rebuilt (panel/patch.js): a button that draws the same is the same node, so a post never moves focus or hover

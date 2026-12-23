@@ -2,7 +2,7 @@
 // `orca` that answers from a fixed snapshot) and runs Chrome headless on it. Development only.
 //   node --experimental-strip-types dev/headless-shot.ts [chrome path] [shot name prefix]
 // Shots: drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (decide-undo-1110), a round from the keys (decide-round-1110)
-// and its small win (decide-win-1110), the drawer closed again by a click outside it, the Label size
+// and its small win (decide-win-1110), an answer its bot has not taken yet and one nobody took (decide-handed-*, decide-late-*), the drawer closed again by a click outside it, the Label size
 // small and large with the hover card held on a planet at 1110 and 520 px (headless Chrome will not make a window narrower than about
 // 500 px), the still sky with and without the gear panel open, and stuck workers at 1920 and 800 px, with the
 // scoreboard's stuck list open on hover, and at large label size; the away card open and folded at 1920 and 800 px, and open at large.
@@ -52,6 +52,15 @@ function snapshot(sent: boolean, settings: Record<string, unknown> = {}) {
     ]
   }
   s.sources = { down: null }
+  return s
+}
+
+// A handed answer: Lead's is 3 min old (nothing for the person to do) or 8 min old (nobody took it, so it waits on them again).
+function handedSnapshot(late: boolean, settings: Record<string, unknown> = {}) {
+  const s: any = snapshot(false, settings)
+  const at = now - (late ? 8 : 3) * 60_000
+  s.bots[0].state = 'idle'
+  s.decide.items[2] = { ...s.decide.items[2], sent: { '0': { label: 'Status bar only', at } }, handed: { at, late } }
   return s
 }
 
@@ -197,7 +206,7 @@ ${script}
 
 mkdirSync(OUT, { recursive: true })
 // stuck: the stuck-workers sky (stuckSnapshot); script: more stub lines (stuckScript)
-type Extra = { settings?: Record<string, unknown>; hold?: unknown; gear?: boolean; stuck?: boolean; script?: string; away?: 'open' | 'folded'; todo?: TodoKind; rim?: boolean; calm?: boolean; layout?: 'small' | 'default' | 'large' }
+type Extra = { settings?: Record<string, unknown>; hold?: unknown; gear?: boolean; stuck?: boolean; script?: string; away?: 'open' | 'folded'; todo?: TodoKind; rim?: boolean; calm?: boolean; layout?: 'small' | 'default' | 'large'; handed?: 'yes' | 'late' }
 const HUB = { name: 'Hub' } // the hover card held on a planet
 const shots: Array<[string, number, number, boolean, boolean, boolean?, Extra?]> = [
   ['drawer-closed-1110', 1110, 900, false, false],
@@ -211,6 +220,14 @@ const shots: Array<[string, number, number, boolean, boolean, boolean?, Extra?]>
   ['decide-round-1110', 1110, 900, true, false, false, { script: keysScript(['2', '1', 'ArrowRight'], 1100) }],
   // the round's last answer: the small win line (the round's start moved 1m 40s back, as if it had taken that long)
   ['decide-win-1110', 1110, 900, true, false, false, { script: "setTimeout(() => (S.decideRound.start -= 100000), 1000)\n" + keysScript(['1', '1', 'Enter', '1', 'Enter', '2'], 1100) }],
+  ...(['yes', 'late'] as const).flatMap((handed): Array<[string, number, number, boolean, boolean, boolean?, Extra?]> => {
+    const name = handed === 'late' ? 'decide-late' : 'decide-handed'
+    return [
+      [name + '-1110', 1110, 900, true, false, false, { handed }],
+      [name + '-light-1110', 1110, 900, true, false, false, { handed, settings: { sky: 'light' } }],
+      [name + '-520', 520, 900, true, false, false, { handed }]
+    ]
+  }),
   ['drawer-outside-open-1920', 1920, 1080, true, false],
   ['drawer-outside-closed-1920', 1920, 1080, true, false, true],
   ['labels-small-1110', 1110, 900, false, false, false, { settings: { labelSize: 'small' }, hold: HUB }],
@@ -262,13 +279,13 @@ const only = process.argv[3] // a name prefix: only those shots
 for (const [name, w, h, open, sent, outside, extra] of shots) {
   if (only && !name.startsWith(only)) continue
   const file = join(OUT, name + '.html')
-  const snap = extra?.layout ? layoutSnapshot(extra.layout) : extra?.calm ? calmSnapshot() : extra?.rim ? rimSnapshot() : extra?.todo ? todoSnapshot(extra.todo, extra.settings) : extra?.stuck ? stuckSnapshot(extra.settings) : snapshot(sent, extra?.settings)
+  const snap = extra?.layout ? layoutSnapshot(extra.layout) : extra?.calm ? calmSnapshot() : extra?.rim ? rimSnapshot() : extra?.todo ? todoSnapshot(extra.todo, extra.settings) : extra?.stuck ? stuckSnapshot(extra.settings) : extra?.handed ? handedSnapshot(extra.handed === 'late', extra.settings) : snapshot(sent, extra?.settings)
   writeFileSync(file, page(snap, open, outside, extra?.hold ?? null, extra?.gear === true, extra?.script ?? '', extra?.away ? awayCard(extra.away === 'folded') : null))
   const png = join(OUT, name + '.png')
   // Headless Chrome now and then captures before the canvas has drawn (an empty sky, a third of the bytes): try again, up to 12 times.
   for (let i = 0; i < 12; i++) {
     execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', `--window-size=${w},${h}`, '--virtual-time-budget=4000', `--screenshot=${png}`, 'file://' + file], { stdio: 'ignore' })
-    if (statSync(png).size > w * h * (extra?.gear ? 0.1 : 0.5)) break // the settings view is mostly flat colour: a smaller file
+    if (statSync(png).size > w * h * (extra?.gear || extra?.settings?.sky === 'light' ? 0.1 : 0.5)) break // the settings view and the light sky are mostly flat colour: a smaller file
   }
   console.log(png, statSync(png).size)
 }

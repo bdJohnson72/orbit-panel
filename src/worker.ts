@@ -13,8 +13,8 @@ import { astronautsOf, botKey, boundProjects, homeOf, liveOf, offSkyOf, withLive
 import type { Astronaut, BotBody, Live, LiveRow, WsHome } from './bots.ts'
 import { checkFresh, choiceKey, choiceMessage, notifyStep, sendArgs, sortWaits, statusText } from './decide.ts'
 import type { NotifyState, Wait } from './decide.ts'
-import { agentNeed, botNeed, waitingOn, skyNeeds, type Need } from './needs.ts'
-import { CLI_BINS, beadsAdapter, beadsSetup, claudeAccounts, claudeTasksAdapter, execCli, findTranscript, folderActiveAt, openBotChat, readAsked, readBots, readSubagents, readWorkerHomes, stampOf } from './sources.ts'
+import { agentNeed, botNeed, handedOf, waitingOn, skyNeeds, type Handed, type Need } from './needs.ts'
+import { CLI_BINS, beadsAdapter, beadsSetup, claudeAccounts, claudeTasksAdapter, execCli, findTranscript, folderActiveAt, openBotChat, openBotItem, readAsked, readBots, readSubagents, readWorkerHomes, stampOf } from './sources.ts'
 import { sortSubs } from './subagents.ts'
 import { openFinishes } from './finishes.ts'
 import type { SeenAgent } from './finishes.ts'
@@ -93,8 +93,9 @@ type OrbitSnapshot = {
 }
 
 // One wait as the drawer shows it: sent = question index -> what went out;
+// handed = every question went out and the bot has not moved the item on (needs.ts handedOf decides whether that waits on the person);
 // note = why the last click sent nothing. readOnly: the panel shows no buttons that act (the second screen's shim sets it).
-type DecideItem = Wait & { sent: Record<string, { label: string; at: number }>; note: string | null }
+type DecideItem = Wait & { sent: Record<string, { label: string; at: number }>; handed: Handed | null; note: string | null }
 type DecidePayload = { on: boolean; items: DecideItem[]; readOnly: boolean }
 type ChooseResult = { mode: 'sent' | 'already' | 'stale' | 'failed' | 'gone' | 'off'; message: string; sent?: { label: string; at: number } }
 
@@ -341,7 +342,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       }
       await noteWorkers(r, began)
       await afterDecide()
-      const sig = JSON.stringify([r.bodies, note, botCache.waits, botCache.downSince])
+      // a handed answer turns late by the clock alone, so that is in the signature too
+      const sig = JSON.stringify([r.bodies, note, botCache.waits, botCache.downSince, decidePayload().items.map((w) => w.handed?.late)])
       botCache.bin = r.bin
       if (sig === botCache.sig) return
       botCache.sig = sig
@@ -396,7 +398,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3)
   // What waits on the person comes with the bot poll (botCache.waits). A click on an option of a full card comes here as
   // orbit.decide.choose { key, qi, label }, for every bot with no opt-in (2026-12-19: answering never moves the person's focus, so a
-  // choice never opens a chat, focuses a terminal or switches a workspace; the card's own "Open chat ↗" goes to orbit.bot.open). The
+  // choice never opens a chat, focuses a terminal or switches a workspace; the card's own "Open chat ↗", and "Answer in Orca" on an answer nobody took, go to orbit.bot.open). The
   // item is read again (`orca bot item show`), and only if the same question still waits does one handoff go to bot:<id> --item <n>,
   // which wakes the bot in the chat that owns the item (decide.ts sendArgs, the body on stdin). Each question is answered once: the sent register is kept in storage. The drawer never types
   // into a terminal.
@@ -422,7 +424,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
         const v = decideSent.get(choiceKey(w.key, qi))
         if (v) sent[String(qi)] = v
       })
-      return { ...w, sent, note: decideNotes.get(w.key) ?? null }
+      return { ...w, sent, handed: handedOf(w, sent, clock()), note: decideNotes.get(w.key) ?? null }
     })
     return { on: true, items, readOnly: false }
   }
@@ -557,6 +559,12 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     if (!botsOn()) return { ok: false, message: 'Bots are off in the settings.' } as never
     const b = botCache.items.find((x) => x.id === String(input?.id))
     if (!b) return { ok: false, message: 'That bot is no longer in the list.' } as never
+    if (typeof input?.key === 'string') {
+      // "Answer in Orca" on an answer nobody took: that item, not the bot's home chat
+      const w = botCache.waits.find((x) => x.key === input.key && x.botId === b.id)
+      if (!w || !botCache.bin) return { ok: false, message: 'This no longer waits on you.' } as never
+      return (await openBotItem({ bin: botCache.bin, botId: b.id, number: w.number, chat: w.chat, name: b.name, exec: dp.botExec })) as never
+    }
     if (!b.chat || !botCache.bin) return { ok: false, message: 'This bot has no open chat to show.' } as never
     const r = await openBotChat({ bin: botCache.bin, chat: b.chat, name: b.name, exec: dp.botExec })
     orca.log(`bot chat open: ${r.ok ? 'opened' : 'failed'}`)

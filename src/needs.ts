@@ -7,6 +7,8 @@
 //   an item   an Orca bot item that waits on the person (decide.ts waitsFromItems): the decide drawer's card
 // One entry is one row of the decide drawer (1.5, waitingOn): a bot with an open item is counted by the item, not a second time by itself, so
 // the header, scoreboard, star, drawer and status bar all show this list's length.
+// An answer handed to its bot (2026-12-23) is not in the list: the person has done their part, and only the bot can record it on the item.
+// When the bot has not moved the item on in time (handedOf) it is in the list again, because the person can press the answer in Orca.
 // test/fixtures/needs-parity.json pins every case. The second-screen tab no longer has a mirror of this (P1, 2026-12-21): it serves this worker's
 // own orbit.snapshot.
 import type { Wait } from './decide.ts'
@@ -47,6 +49,20 @@ export function botNeed(b: { id: string; name: string; state: string; asked: boo
   return n && { id: `bot:${b.id}`, kind: 'bot', label: b.name, since: n.since, reason: n.reason, workspaceId: null, botId: b.id }
 }
 
+/** An answered item whose bot has not moved it on. at: the press (of its last question). late: nobody took it in time. */
+export type Handed = { at: number; late: boolean }
+// Of the 26 answers taken by 2026-12-23 half were taken within half a minute, and the slowest first sign on an item came after 5 min 57 s.
+export const TAKE_MS = 7 * 60_000
+// A bot that writes on the item starts the wait again, but cannot put it off past this.
+export const TAKE_MAX_MS = 15 * 60_000
+/** Whether every question of an item was handed to its bot, and whether that went unanswered too long. sent: question index -> what went
+ * out. The item's since is Orca's lastActivityAt, so a since after the press is the bot at work on the item. */
+export function handedOf(w: Wait, sent: Record<string, { at: number }>, now: number): Handed | null {
+  if (!w.questions.length || !w.questions.every((_, qi) => sent[String(qi)])) return null
+  const at = Math.max(...w.questions.map((_, qi) => (sent[String(qi)] as { at: number }).at))
+  return { at, late: now >= Math.min(Math.max(at, w.since) + TAKE_MS, at + TAKE_MAX_MS) }
+}
+
 /** A decide-drawer wait's entry. */
 export const itemNeed = (w: Wait): Need => ({ id: `item:${w.key}`, kind: 'item', label: `${w.bot}: ${w.title}`, since: w.since, reason: 'item', workspaceId: null, botId: w.botId })
 
@@ -57,16 +73,21 @@ export function agentNeed(a: { key: string; workspaceId: string; terminalId?: st
   return { id: a.key, kind: 'agent', label, since: a.since, reason: a.state, workspaceId: a.workspaceId, botId: null, ...(a.terminalId ? { terminalId: a.terminalId } : {}) }
 }
 
-/** The list as posted: one entry per drawer row. A bot's own need counts only while it has no open item (its item says it). Oldest first; no
- * start time last; ties by id. */
-export function waitingOn(asks: Need[], items: Wait[]): Need[] {
-  const held = new Set(items.map((w) => w.botId))
+/** The list as posted: one entry per drawer row that waits. A bot's own need counts only while it has no open item (its item says it). With a
+ * handed item, what the bot asked in its chat before the press went with the answer; what it asked after, or a live need, is its own.
+ * Oldest first; no start time last; ties by id. */
+export function waitingOn(asks: Need[], items: (Wait & { handed?: Handed | null })[]): Need[] {
+  const open = items.filter((w) => !w.handed || w.handed.late)
+  const held = new Set(open.map((w) => w.botId))
+  const answered = new Map<string, number>()
+  for (const w of items) if (w.handed) answered.set(w.botId, Math.max(answered.get(w.botId) ?? 0, w.handed.at))
+  const own = (n: Need): boolean => !held.has(n.botId as string) && !(n.reason === 'asked' && (n.since ?? 0) <= (answered.get(n.botId as string) ?? -1))
   const at = (n: Need): number => n.since ?? Infinity
-  return [...asks.filter((n) => n.kind !== 'bot' || !held.has(n.botId as string)), ...items.map(itemNeed)].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || a.id.localeCompare(b.id))
+  return [...asks.filter((n) => n.kind !== 'bot' || own(n)), ...open.map(itemNeed)].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || a.id.localeCompare(b.id))
 }
 
 type SkyAgent = Parameters<typeof agentNeed>[0]
-type Sky = { sunAgent?: SkyAgent | null; inner?: { agents: SkyAgent[] }[]; planets?: { name: string; moons: { agents: SkyAgent[] }[] }[]; bots?: { id: string; name: string; state: string; since: number | null }[]; decide?: { on?: boolean; items?: Wait[] } }
+type Sky = { sunAgent?: SkyAgent | null; inner?: { agents: SkyAgent[] }[]; planets?: { name: string; moons: { agents: SkyAgent[] }[] }[]; bots?: { id: string; name: string; state: string; since: number | null }[]; decide?: { on?: boolean; items?: (Wait & { handed?: Handed | null })[] } }
 /** The needs of a sky that was written by hand, not built (the dev previews, headless shots and panel test fixtures): its drawn agents by
  * state, a bot drawn needs-you as a question asked from its since, and the decide drawer's items. The worker's build is the real one. */
 export function skyNeeds(s: Sky): Need[] {

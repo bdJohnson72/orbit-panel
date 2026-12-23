@@ -6,8 +6,9 @@
 // No imports: a test loads a mutated copy of this file from a temp folder.
 
 export type Question = { prompt: string; options: string[]; rec: number | null }
-/** One item that waits on the person. key = bot id : item uid : question event; a new question on the same item is a new wait. */
-export type Wait = { key: string; botId: string; bot: string; number: number; title: string; since: number; questions: Question[] }
+/** One item that waits on the person. key = bot id : item uid : question event; a new question on the same item is a new wait. since: its
+ * last activity. chat: the chat that owns it. */
+export type Wait = { key: string; botId: string; bot: string; number: number; title: string; since: number; chat: string | null; questions: Question[] }
 
 const MAX_QUESTIONS = 5 // Orca's own limits for an item's ask
 const MAX_OPTIONS = 8
@@ -45,7 +46,7 @@ const waitOf = (it: any, bot: { id: string; name: string }): Wait | null => {
   const number = Number(it.number)
   if (!uid || !event || !Number.isInteger(number) || number <= 0) return null
   const since = Number(it.lastActivityAt ?? it.updatedAt ?? it.createdAt)
-  return { key: `${bot.id}:${uid}:${event}`, botId: bot.id, bot: bot.name, number, title: str(it.title), since: Number.isFinite(since) ? since : 0, questions: questionsOf(it.question) }
+  return { key: `${bot.id}:${uid}:${event}`, botId: bot.id, bot: bot.name, number, title: str(it.title), since: Number.isFinite(since) ? since : 0, chat: str(it.chat?.id) || null, questions: questionsOf(it.question) }
 }
 
 /** The bot's items that wait on the person, from `orca bot item list --bot <id> --json`. Unreadable output is none. */
@@ -87,14 +88,16 @@ export function clean(text: unknown, n: number): string {
 export function choiceMessage(x: { number: number; title: string; prompt: string; label: string; at: number }): { subject: string; body: string } {
   const subject = `Orbit · choice · item ${x.number}`
   const body = [
-    'Your owner chose this with one click in Orbit: no typed text.',
+    'Your owner pressed this answer with one click in Orbit, a panel in Orca: no typed text.',
     '',
     `Item: ${x.number} · ${clean(x.title, 200)}`,
     `Question: ${clean(x.prompt, 500)}`,
     `Choice: «${clean(x.label, 150)}»`,
     `Time: ${new Date(x.at).toISOString().slice(0, 16).replace('T', ' ')} UTC`,
     '',
-    `Please record it on item ${x.number} as your owner's answer.`
+    `Orca has not recorded it: Orbit cannot write on an item, only its bot can. If you act on it, record it on item ${x.number} as your owner's answer and move the item on.`,
+    `If you will not act on it, leave item ${x.number} at Needs you with its question. Orbit then sends your owner to Orca to answer it there, and that answer Orca records itself.`,
+    'A reply to this mail does not reach Orbit.'
   ].join('\n')
   return { subject, body }
 }

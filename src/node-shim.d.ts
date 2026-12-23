@@ -32,7 +32,7 @@ declare module 'node:path' {
   export function isAbsolute(path: string): boolean
   export const delimiter: string
 }
-declare const process: { env: Record<string, string | undefined> }
+declare const process: { env: Record<string, string | undefined>; platform: string }
 declare const Buffer: { alloc(n: number): Uint8Array & { toString(enc: 'utf8'): string } }
 declare namespace NodeJS {
   interface ErrnoException extends Error {

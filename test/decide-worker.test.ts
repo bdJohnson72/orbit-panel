@@ -43,13 +43,18 @@ const botList = JSON.stringify({ ok: true, result: { bots: [
 const chats = (name: string) => JSON.stringify({ ok: true, result: { bot: name, chats: [{ id: `home-${name}`, title: 'Home', lastActivityAt: T0 - 5000, home: true, closed: false }] } })
 
 type Rec = { args: string[]; input?: string }
-function cli(opts: { show?: () => unknown; sendCode?: number; listDown?: boolean } = {}) {
+function cli(opts: { show?: () => unknown; sendCode?: number; listDown?: boolean; linkCode?: number } = {}) {
   const calls: Rec[] = []
   const items: Record<string, unknown[]> = { Atlas: [atlasItem()], Sage: [sageItem()] }
-  const exec = async (_f: string, args: string[], input?: string) => {
+  const opened: string[] = [] // chats by id, and orca:// links
+  const exec = async (f: string, args: string[], input?: string) => {
     calls.push({ args, input })
+    if (f === '/usr/bin/open') {
+      if (!opts.linkCode) opened.push(args[0])
+      return { code: opts.linkCode ?? 0, stdout: '' }
+    }
     if (args[0] === 'bot' && args[1] === 'list') return opts.listDown ? { code: 1, stdout: '' } : { code: 0, stdout: botList }
-    if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') return { code: 0, stdout: JSON.stringify({ ok: true, result: {} }) }
+    if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') return opened.push(args[3]), { code: 0, stdout: JSON.stringify({ ok: true, result: {} }) }
     if (args[0] === 'bot' && args[1] === 'chats') return { code: 0, stdout: chats(args[3]) }
     if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
       const name = args[4]
@@ -64,7 +69,7 @@ function cli(opts: { show?: () => unknown; sendCode?: number; listDown?: boolean
     if (args[0] === 'agent') return { code: 0, stdout: JSON.stringify({ ok: true, result: { messages: [] } }) }
     return { code: 1, stdout: '' }
   }
-  return { calls, items, sends: () => calls.filter((c) => c.args[0] === 'orchestration' && c.args[1] === 'send'), shows: () => calls.filter((c) => c.args[2] === 'show'), exec }
+  return { calls, items, opened, sends: () => calls.filter((c) => c.args[0] === 'orchestration' && c.args[1] === 'send'), shows: () => calls.filter((c) => c.args[2] === 'show'), exec }
 }
 
 function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { store?: Map<string, unknown>; act?: Activate; now?: () => number; agents?: unknown[] } = {}) {
@@ -72,6 +77,7 @@ function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { s
   store.set('config', config)
   const handlers = new Map<string, (i: unknown) => Promise<any>>()
   const hostCalls: Array<[string, any]> = []
+  const posts: any[] = [] // every orbit.snapshot posted
   const orca: any = {
     log: () => {},
     storage: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => void store.set(k, JSON.parse(JSON.stringify(v))), delete: async (k: string) => void store.delete(k), keys: async () => [...store.keys()] },
@@ -87,7 +93,7 @@ function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { s
       }
     },
     events: { on() {} },
-    panels: { handle: (n: string, h: any) => void handlers.set(n, h), post: () => {} }
+    panels: { handle: (n: string, h: any) => void handlers.set(n, h), post: (n: string, d: any) => void (n === 'orbit.snapshot' && posts.push(d)) }
   }
   const deps: WorkerDeps = { botExec: c.exec as any, botBins: ['fake-orca'], botsDir: '/nonexistent', now: o.now }
   ;(o.act ?? activate)(orca, deps)
@@ -96,7 +102,7 @@ function boot(config: Record<string, unknown>, c: ReturnType<typeof cli>, o: { s
     await call('orbit.bots.get')
     return call('orbit.snapshot', { full: true })
   }
-  return { call, ready, store, hostCalls }
+  return { call, ready, store, hostCalls, posts }
 }
 
 const SAGE_KEY = 'bot-sage:u-sage-3:e12'
@@ -279,4 +285,95 @@ test('one count: a bot with an open item is one entry, and the status bar says t
   const t = await o.call('orbit.snapshot', { full: true })
   assert.deepEqual(t.needs.map((n: any) => n.kind).sort(), ['bot', 'item'])
   assert.equal(o.hostCalls.filter(([m]) => m === 'statusBar.update').pop()?.[1].text, `Orbit · ${t.needs.length} waiting`)
+})
+
+// ---------------------------------------------------------------- a handed answer (2026-12-23)
+const MIN = 60_000
+const PICK = { key: SAGE_KEY, qi: 0, label: 'Behind a flag' }
+/** Sage's one question is answered; `at(min)` reads the snapshot that many minutes later, after a bot poll. */
+async function handedSky(o: { act?: Activate; store?: Map<string, unknown> } = {}) {
+  let now = T0
+  const c = cli()
+  const store = o.store ?? new Map<string, unknown>()
+  const b = boot({ bots: true }, c, { now: () => now, act: o.act, store })
+  await b.ready()
+  await b.call('orbit.decide.choose', PICK)
+  const at = async (min: number) => {
+    now = T0 + min * MIN
+    await b.call('orbit.decide.poll')
+    const s = await b.call('orbit.snapshot', {})
+    return { ids: s.needs.map((n: any) => n.id), handed: s.decide.items.find((w: any) => w.key === SAGE_KEY)?.handed, bar: b.hostCalls.filter(([m]) => m === 'statusBar.update').pop()?.[1].text }
+  }
+  return { b, c, at, store }
+}
+
+test('a handed answer leaves the count at once, in the list and in the status bar; its row stays in the drawer', async () => {
+  const { at } = await handedSky()
+  assert.deepEqual(await at(0), { ids: [`item:${ATLAS_KEY}`], handed: { at: T0, late: false }, bar: 'Orbit · 1 waiting' })
+})
+
+test('planted failure: a handed answer that still counts is caught', async () => {
+  const act = await mutated('needs.ts', 'items.filter((w) => !w.handed || w.handed.late)', 'items')
+  const { at } = await handedSky({ act })
+  assert.deepEqual((await at(0)).ids, [`item:${ATLAS_KEY}`, `item:${SAGE_KEY}`]) // what the test above forbids
+})
+
+test('an answer nobody took waits on the person again after 7 minutes, and says so', async () => {
+  const { at } = await handedSky()
+  assert.deepEqual((await at(6.9)).ids, [`item:${ATLAS_KEY}`])
+  assert.deepEqual(await at(7), { ids: [`item:${ATLAS_KEY}`, `item:${SAGE_KEY}`], handed: { at: T0, late: true }, bar: 'Orbit · 2 waiting' })
+})
+
+test('planted failure: an answer nobody took that disappears without a word is caught', async () => {
+  const act = await mutated('needs.ts', '|| w.handed.late)', ')')
+  const { at } = await handedSky({ act })
+  assert.deepEqual((await at(60)).ids, [`item:${ATLAS_KEY}`]) // an hour on, still nothing: what the test above forbids
+})
+
+test('an open panel hears of it by the next bot poll, with nothing else changed', async () => {
+  const { b, at } = await handedSky()
+  await at(1)
+  await new Promise((r) => setTimeout(r, 400))
+  const n = b.posts.length
+  await at(2)
+  await new Promise((r) => setTimeout(r, 2500))
+  assert.equal(b.posts.length, n) // control: a poll that changes nothing posts nothing
+  await at(7)
+  for (let i = 0; i < 100 && b.posts.length === n; i++) await new Promise((r) => setTimeout(r, 50))
+  assert.equal(b.posts.at(-1)?.needs.some((x: any) => x.id === `item:${SAGE_KEY}`), true)
+})
+
+test('it goes when the item moves on, and a new question on the item is a new wait', async () => {
+  const { c, at } = await handedSky()
+  c.items.Sage = [sageItem({ status: 'in_progress' })]
+  assert.deepEqual(await at(1), { ids: [`item:${ATLAS_KEY}`], handed: undefined, bar: 'Orbit · 1 waiting' })
+  c.items.Sage = [sageItem({ question: { ...sageItem().question, eventId: 'e13' } })]
+  assert.deepEqual((await at(2)).ids, [`item:${ATLAS_KEY}`, 'item:bot-sage:u-sage-3:e13'])
+})
+
+test('a restart keeps what was handed, and when', async () => {
+  const { store } = await handedSky()
+  let now = T0 + 2 * MIN
+  const o = boot({ bots: true }, cli(), { store, now: () => now })
+  let s = await o.ready()
+  assert.deepEqual(s.needs.map((n: any) => n.id), [`item:${ATLAS_KEY}`])
+  assert.deepEqual(s.decide.items.find((w: any) => w.key === SAGE_KEY).handed, { at: T0, late: false })
+  now = T0 + 8 * MIN
+  s = await o.call('orbit.snapshot', {})
+  assert.equal(s.needs.length, 2)
+})
+
+test('Answer in Orca opens the item itself, by its number, and sends nothing; where that link does not open, the chat that owns the item', async () => {
+  const c = cli()
+  const o = boot({ bots: true }, c)
+  await o.ready()
+  assert.equal((await o.call('orbit.bot.open', { id: 'bot-sage', key: SAGE_KEY })).ok, true)
+  assert.deepEqual(c.opened, [process.platform === 'darwin' ? 'orca://bot/bot-sage?botItem=3' : 'chat-sage'])
+  const d = cli({ linkCode: 1 })
+  const p = boot({ bots: true }, d)
+  await p.ready()
+  assert.equal((await p.call('orbit.bot.open', { id: 'bot-sage', key: SAGE_KEY })).ok, true)
+  assert.equal(d.opened.at(-1), 'chat-sage') // not the bot's home chat
+  assert.deepEqual([...c.sends(), ...d.sends()], [])
+  assert.equal((await p.call('orbit.bot.open', { id: 'bot-sage', key: 'gone' })).ok, false) // a stale row opens nothing
 })

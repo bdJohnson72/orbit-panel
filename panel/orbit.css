@@ -232,6 +232,10 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .dopt:disabled { opacity: 0.45; cursor: default; }
 .dro { margin: 0 0 6px; color: var(--fg-2); font-size: 13px; }
 .dsent { margin: 0 0 6px; color: var(--done); font-size: 13px; }
+/* handed, and the bot has not taken it yet: quiet, no amber, as it is not the person's turn */
+.dgave { margin: 5px 0 0; color: var(--fg-2); font-size: 13px; line-height: 1.4; }
+.drow[data-card="handed"] .ddot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-3); }
+.drow[data-card="handed"] .drow-q { color: var(--fg-2); font-weight: 500; }
 .dpend { margin: 0 0 6px; color: var(--fg-2); font-size: 13px; }
 .dundo { background: none; border: 0; padding: 0 2px; color: var(--undo); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
 .dnote { margin: 4px 0; color: var(--note); font-size: 13px; }
