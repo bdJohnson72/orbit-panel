@@ -12,8 +12,8 @@ import { withNeeds } from '../test/helpers/panel-vm.ts'
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 export type Sky = 'light' | 'dark'
-/** script: run once the first snapshot is drawn. now: what the held clock says (default: the test skies' NOW). scale: the device pixel ratio. */
-export type Page = { name: string; w: number; h: number; theme: Sky; snap: any; script?: string; motion?: 'reduced' | 'full'; away?: unknown; answer?: unknown; now?: number; scale?: number }
+/** script: run once the first snapshot is drawn. now: what the held clock says (default: the test skies' NOW). scale: the device pixel ratio. before: run before the panel's own scripts. panel: another panel folder than the lab's, for a before and after in one Chrome. */
+export type Page = { name: string; w: number; h: number; theme: Sky; snap: any; script?: string; motion?: 'reduced' | 'full'; away?: unknown; answer?: unknown; now?: number; scale?: number; before?: string; panel?: string }
 
 export const THEMES = {
   light: '--orca-card:#ffffff;--orca-card-foreground:#0a0a0a;--orca-foreground:#0a0a0a;--orca-muted:#f5f5f5;--orca-muted-foreground:#666666;--orca-border:#e5e5e5;--orca-input:#e5e5e5;--orca-secondary:#f5f5f5;--orca-primary:#171717;--orca-ring:#a1a1a1;--orca-destructive:#c4291c',
@@ -34,6 +34,7 @@ window.orca = { on(n, f) { LAB.on[n] = f; return { dispose() {} } }, plugin: { o
   if (n === 'orbit.seen') return { away: ${JSON.stringify(p.away ?? null)} }
   if (LAB.answer && LAB.answer[n]) return LAB.answer[n]
   return { ok: true } } } }
+${p.before ?? ''}
 </script>`
   return readFileSync(join(panel, 'index.html'), 'utf8').replace('<head>', '<head><base href="' + pathToFileURL(panel).href + '/">' + stub)
 }
@@ -41,6 +42,9 @@ window.orca = { on(n, f) { LAB.on[n] = f; return { dispose() {} } }, plugin: { o
 export async function chrome(panel: string, flags: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'orbit-lab-'))
   const proc = spawn(CHROME, ['--headless=new', '--hide-scrollbars', '--allow-file-access-from-files', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + dir, ...flags, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  // it ends with this script, also when the script throws or is stopped
+  process.once('exit', () => proc.kill())
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(s, () => process.exit(1))
   const url = await new Promise<string>((ok, no) => {
     let buf = ''
     proc.stderr.on('data', (d) => ((buf += d), /ws:\/\/\S+/.test(buf) && ok(/ws:\/\/\S+/.exec(buf)![0])))
@@ -57,6 +61,7 @@ export async function chrome(panel: string, flags: string[] = []) {
   }
   const send = (method: string, params = {}, sessionId?: string): Promise<any> => new Promise((ok, no) => (wait.set(++id, [ok, no]), ws.send(JSON.stringify({ id, method, params, sessionId }))))
   return {
+    browser: send,
     async tab() {
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
@@ -72,7 +77,7 @@ export async function chrome(panel: string, flags: string[] = []) {
         close: () => send('Target.closeTarget', { targetId }),
         async open(p: Page) {
           const file = join(dir, p.name + '.html')
-          writeFileSync(file, html(p, panel))
+          writeFileSync(file, html(p, p.panel ?? panel))
           await cdp('Emulation.setDeviceMetricsOverride', { width: p.w, height: p.h, deviceScaleFactor: p.scale ?? 1, mobile: false })
           await cdp('Page.navigate', { url: pathToFileURL(file).href })
           for (let i = 0; i < 100; i++) {

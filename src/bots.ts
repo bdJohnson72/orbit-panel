@@ -60,7 +60,7 @@ export type BotBody = {
 // path -> where the sky draws that workspace (a planet, the sun, or nowhere) and the agents Orca lists in it (their state, and the
 // terminal a click focuses). A worker with no workspace, or one in a workspace the sky does not draw, is no astronaut: it stays a moon.
 export type AstroState = 'working' | 'needs-you' | 'done'
-// progressAt (the slack cable, 2026-12-19): the newest sign the worker moved, for "stuck" (no progress for the gear's "Stuck after" while
+// progressAt (2026-12-19): the newest sign the worker moved, for "stuck" (no progress for the gear's "Stuck after" while
 // working). The plugin API gives no output time per terminal, `orca bot work list` and `worker-list` carry no note or activity time, and
 // a worktree's own lastActivityAt did not move while its worker ran (checked 2026-12-19). What moves is the worker's Claude Code session
 // transcript: every message and tool call is written to it, so its mtime (a stat; the file is never read) is the progress signal, with

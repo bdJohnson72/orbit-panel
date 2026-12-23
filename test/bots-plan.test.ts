@@ -100,12 +100,12 @@ function recorder() {
 const draw = (kind: string, state: string, extra: Record<string, unknown> = {}) => {
   B.clearCache() // every drawing here builds its sprites afresh, so their calls and colours are in this log
   const r = recorder()
-  B.drawBot(r.g, { x: 100, y: 80, u: 2.5, kind, chats: kind === 'station' ? 149 : 1, state: state === 'needs-you' ? 'idle' : state, need: state === 'needs-you', alpha: 1, pulse: 0.5, t: 10, light: 0.7, make: r.make, dpr: 1, ...extra })
+  B.drawBot(r.g, { x: 100, y: 80, u: 2.5, kind, chats: kind === 'station' ? 149 : 1, state: state === 'needs-you' ? 'idle' : state, need: state === 'needs-you', seat: { busy: state === 'working', marks: [] }, alpha: 1, pulse: 0.5, t: 10, light: 0.7, make: r.make, dpr: 1, ...extra })
   return r
 }
 const count = (calls: string[], name: string) => calls.filter((c) => c === name).length
 const lighter = (a: string[]) => a.filter((c) => c === 'lighter').length
-const lights = (r: ReturnType<typeof recorder>) => lighter(r.comps) + lighter(r.spriteComps) // lit windows, hub, port, beacon, halo
+const lights = (r: ReturnType<typeof recorder>) => lighter(r.comps) + lighter(r.spriteComps) // lit windows, hub, port, beacon
 
 test('every kind in every state draws without throwing, still or moving', () => {
   for (const kind of ['station', 'satellite']) for (const state of ['needs-you', 'working', 'idle', 'paused']) for (const still of [false, true]) assert.doesNotThrow(() => draw(kind, state, { still }), `${kind} ${state}`)
@@ -132,13 +132,12 @@ test('both are lit from the middle like the planets: turned by the light angle, 
   }
 })
 
-test('working: a halo, the wheel turns with the clock and the windows breathe; idle: no halo, the wheel holds still, lights on', () => {
+test('working: the wheel turns with the clock and the windows breathe; idle: the wheel holds still, lights on', () => {
   const w0 = draw('station', 'working', { t: 0 })
   const w1 = draw('station', 'working', { t: 15 })
   const i0 = draw('station', 'idle', { t: 0 })
   const i1 = draw('station', 'idle', { t: 15 })
-  assert.ok(lighter(w0.comps) > 0 && w0.calls.indexOf('drawImage') < w0.calls.indexOf('rotate')) // the halo, drawn before the body
-  assert.equal(lighter(i0.comps), 0) // idle: no halo, and its lights are inside its one sprite
+  assert.equal(lighter(i0.comps), 0) // idle: its lights are inside its one sprite
   assert.notDeepEqual(w0.rotations, w1.rotations) // the wheel turned (a quarter turn in 15 s)
   assert.ok(w1.rotations.some((a) => Math.abs(a - Math.PI / 2) < 1e-9))
   assert.deepEqual(i0.rotations, i1.rotations) // control: idle holds still
@@ -159,7 +158,7 @@ test('reduced motion: a working station does not turn and its lights hold; a wor
   assert.deepEqual(draw('satellite', 'idle', { t: 0.1 }).alphas, draw('satellite', 'idle', { t: 1.0 }).alphas)
 })
 
-test('paused: no lights and no halo (control: idle has lights)', () => {
+test('paused: no lights (control: idle has lights)', () => {
   for (const kind of ['station', 'satellite']) {
     const p = draw(kind, 'paused')
     assert.equal(lights(p), 0, kind)
@@ -170,8 +169,8 @@ test('paused: no lights and no halo (control: idle has lights)', () => {
 test('a body that does not move this frame is one sprite copy: idle, paused, and working under reduced motion (control: working moves)', () => {
   for (const kind of ['station', 'satellite']) {
     for (const r of [draw(kind, 'idle'), draw(kind, 'paused')]) assert.equal(count(r.calls, 'drawImage'), 1, kind)
-    assert.equal(count(draw(kind, 'working', { still: true }).calls, 'drawImage'), 2, kind) // the halo and the body
-    assert.ok(count(draw(kind, 'working').calls, 'drawImage') > 2, kind)
+    assert.equal(count(draw(kind, 'working', { still: true }).calls, 'drawImage'), 1, kind)
+    assert.ok(count(draw(kind, 'working').calls, 'drawImage') > 1, kind) // its lights apart from its body
   }
 })
 
@@ -192,7 +191,7 @@ test('a dimmed bot (a planet is zoomed) is drawn fainter than a bright one', () 
 test('sprites are drawn once and copied: a second frame of the same body builds no new sprite', () => {
   B.clearCache()
   const r = recorder()
-  const o = { x: 1, y: 2, u: 2.5, kind: 'station', chats: 149, state: 'working', t: 1, light: 0.3, make: r.make, dpr: 1 }
+  const o = { x: 1, y: 2, u: 2.5, kind: 'station', chats: 149, state: 'working', seat: { busy: true, marks: [] }, t: 1, light: 0.3, make: r.make, dpr: 1 }
   B.drawBot(r.g, o)
   const built = count(r.calls, 'sprite.fill')
   B.drawBot(r.g, { ...o, t: 2, light: 0.4 })
@@ -200,13 +199,13 @@ test('sprites are drawn once and copied: a second frame of the same body builds 
   assert.ok(built > 0)
 })
 
-// 2026-12-13, "entirely too subtle": a working bot is the loudest thing on the panel. 2026-12-18 (Orbit 1.3, calm command center): a bot
+// 2026-12-22: a working bot wears one open ring, still. 2026-12-18 (Orbit 1.3, calm command center): a bot
 // that waits on a person is no longer louder and red; it wears one steady amber ring with a small dot, and nothing on it moves.
-const mainStrokes = (r: ReturnType<typeof recorder>) => count(r.calls, 'stroke') // the busy rings are the only strokes on the panel's own context
+const mainStrokes = (r: ReturnType<typeof recorder>) => count(r.calls, 'stroke') // the rings are the only strokes on the panel's own context
 
-test('busy bots ring: working draws a bright ring and two ripples; needs-you one steady ring; idle and paused draw none', () => {
+test('rings: working draws one open ring, needs-you one closed; idle and paused draw none', () => {
   for (const kind of ['station', 'satellite']) {
-    assert.ok(mainStrokes(draw(kind, 'working')) >= 3, kind)
+    assert.equal(mainStrokes(draw(kind, 'working')), 1, kind)
     assert.equal(mainStrokes(draw(kind, 'needs-you')), 1, kind)
     assert.equal(mainStrokes(draw(kind, 'idle')), 0, kind)
     assert.equal(mainStrokes(draw(kind, 'paused')), 0, kind)
@@ -228,26 +227,27 @@ test('needs-you is amber with no red, no beacon and no glow; working is bright l
   }
 })
 
-test('working ripples move with the clock and hold under reduced motion; needs-you is the same at every moment, still or not', () => {
-  const st = (state: string, t: number, still = false) => draw('satellite', state, { t, still }).styles.join(' ')
+test('a working bot\'s lights move with the clock and hold under reduced motion; needs-you is the same at every moment, still or not', () => {
+  const st = (state: string, t: number, still = false) => JSON.stringify([draw('satellite', state, { t, still }).styles, draw('satellite', state, { t, still }).alphas])
   assert.notEqual(st('working', 0), st('working', 0.7)) // control: the test can see motion
   assert.equal(st('working', 0, true), st('working', 0.7, true))
   assert.equal(st('needs-you', 0), st('needs-you', 0.4))
   assert.equal(st('needs-you', 0), st('needs-you', 0.73))
 })
 
-test('a working bot that holds an open item: the lilac halo, ripples and turning wheel, and one steady amber ring on a casing, drawn after them', () => {
+test('a working bot that holds an open item: its open lilac ring and moving lights, and one steady amber ring, drawn after the open one', () => {
   const amber = /255,184,92/
   for (const kind of ['station', 'satellite']) {
     const both = draw(kind, 'working', { need: true })
     const at = both.styles.map((s, i) => (amber.test(s) ? i : -1)).filter((i) => i >= 0)
     const lilac = both.styles.map((s, i) => (/214,196,255/.test(s) ? i : -1)).filter((i) => i >= 0)
-    assert.ok(at.length >= 2 && lilac.length >= 2, kind) // the ring and its dot; the halo and the ripples
-    assert.ok(Math.min(...at) > Math.max(...lilac), `${kind}: the amber is on top of the working light`)
+    assert.ok(at.length >= 2 && lilac.length >= 1, kind) // the ring and its dot; the open ring
+    assert.ok(Math.min(...at) > Math.max(...lilac), `${kind}: the amber is drawn after the open ring`)
+    assert.equal(mainStrokes(both), 2, kind)
     assert.ok(both.calls.some((c: any) => JSON.stringify(c).includes('drawImage')), kind)
-    const st = (t: number) => draw(kind, 'working', { need: true, t }).styles
-    assert.notDeepEqual(st(0), st(0.7)) // it still moves
-    assert.deepEqual(st(0).filter((s) => amber.test(s)), st(0.7).filter((s) => amber.test(s))) // the amber does not
+    const st = (t: number) => draw(kind, 'working', { need: true, t })
+    assert.notDeepEqual([st(0).alphas, st(0).rotations], [st(0.7).alphas, st(0.7).rotations]) // it still moves
+    assert.deepEqual(st(0).styles.filter((s) => amber.test(s)), st(0.7).styles.filter((s) => amber.test(s))) // the amber does not
     assert.ok(!draw(kind, 'working').styles.some((s) => amber.test(s)), kind) // control: with no item, no amber
   }
 })

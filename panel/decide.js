@@ -1,5 +1,5 @@
-// The decide-now drawer (Orbit 1.3, concept 5 with one change picked 2026-12-18). Closed, it is a slim amber edge tab on the left of
-// the sky (orbit.js). Open, the oldest wait is a full card and every other wait is a one-line row. A row's only button expands it into a
+// The decide-now drawer (Orbit 1.3, concept 5 with one change picked 2026-12-18). Closed, the star in the middle of
+// the sky has the count (star.js). Open, the oldest wait is a full card and every other wait is a one-line row. A row's only button expands it into a
 // full card: a choice is only ever made from a full card, never from a row. A card shows the bot, the item's title and its age, each
 // question with its options as buttons (the recommended one starred), and a last line that says what a click does. A click on an option
 // hands the choice to the bot (src/worker.ts choose: read again first, sent once) and never moves the person's focus (2026-12-19).

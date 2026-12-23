@@ -1,5 +1,5 @@
-// Skies for the generic overlap test (test/layout-overlap.test.ts): the real one (13 projects, 15 bots with 10 that need you, parked,
-// docked, working and paused ones, and the decide drawer's items) and seeded random ones. Generic names only.
+// Skies for the generic overlap test (test/layout-overlap.test.ts): the real one (13 projects, 15 bots with 10 that need you, working,
+// bound, idle and paused ones, and the decide drawer's items) and seeded random ones. Generic names only.
 import { cluttered } from './cluttered.ts'
 
 export const NOW = 1_000_000_000
@@ -10,9 +10,8 @@ const waitOf = (botId: string, name: string) => ({ key: botId + ':u:e', botId, b
 
 export const BOT_NAMES = ['Lead', 'Desk', 'Watch', 'Guide', 'Keeper', 'Painter', 'Counter', 'Garden', 'Ops', 'Teacher', 'Builder', 'Seller', 'Medic', 'Scout', 'Clerk']
 
-/** The real sky: the cluttered shot's 13 projects, and 15 bots. Ten need you (one of them with a worker out, so parked, and one bound to a
- * project, so docked); the rest: working in its chat (rim, labelled), working with three workers out (parked), docked at rest, docked and
- * working, paused. Every bot that needs you has an item in the decide drawer. */
+/** The real sky: the cluttered shot's 13 projects, and 15 bots. Ten need you (one of them with a worker out, and one bound to a
+ * project); the rest: working in its chat, working with three workers out, bound and at rest, bound and working, paused. Every bot that needs you has an item in the decide drawer. */
 export function realSky(labelSize: 'small' | 'default' | 'large' = 'default') {
   const s: any = cluttered()
   const at = (i: number) => 'p:p-' + i
@@ -34,7 +33,7 @@ export function realSky(labelSize: 'small' | 'default' | 'large' = 'default') {
   return s
 }
 
-/** A seeded random sky: 1 to 13 projects (some busy), 0 to 15 bots in every state (some parked, some docked), any view angle and centre. */
+/** A seeded random sky: 1 to 13 projects (some busy), 0 to 15 bots in every state (some with workers out, some bound to a project), any view angle and centre. */
 export function randomSky(seed: number) {
   let x = seed * 2654435761 >>> 0
   const r = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296)

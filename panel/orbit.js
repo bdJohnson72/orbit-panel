@@ -1,12 +1,12 @@
 // Orbit panel renderer. Data comes only from the worker's snapshot (plugin API, D2).
-// The sun is optional (the `center` setting): a project, or the agent that runs in one, with the project's own worktrees and agents orbiting it directly (D4). With no center, the middle is empty sky: a bot that needs you keeps its rim seat (bots.js placeOf).
+// The sun is optional (the `center` setting): a project, or the agent that runs in one, with the project's own worktrees and agents orbiting it directly (D4). With no center, the middle is empty sky: a bot that needs you keeps its rim seat (bots.js seatOf).
 // Other projects are planets. Only agents are dots (D21, 2026-12-11): a worktree is never a body. One worktree: its agents orbit the
 // planet directly. Two or more: each worktree is a faint ring and its agents sit on it. Planning lives in system.js (tested under node).
 //
 // Look: mockup D (orbit-mockups.html, direction D, "the mix"): C's painterly base (pre-shaded planets lit by the sun with a
 // shadow side, three star layers drifting at different depths, a smudged nebula, an aurora curtain hung from an agent that
-// needs you), plus B's thin links between the agents of one project, a bare bezel ring (decoration only), and A's
-// shooting star when an agent finishes. Sans labels only. The drawing is ported from that file's initC(mix) with real data.
+// needs you), plus B's thin links between the agents of one project, and A's shooting star
+// when an agent finishes. Sans labels only. The drawing is ported from that file's initC(mix) with real data.
 //
 // Motion (D13): every orbit period is 100-280 s (agents 100-135, planets 225-280); the star layers drift on 140-190 s sines; the amber breath is a 5 s glow
 // fade, not an orbit. Reduced motion (the OS setting or the plugin's own override) draws one still frame and runs no
@@ -17,7 +17,8 @@ const DONE_FADE_MS = 10 * 60 * 1000
 const RESYNC_MS = 30 * 1000
 const VIEW = 336 // logical width of the whole sky at zoom 1 (orbits and sizes are in these units)
 const TAU = Math.PI * 2
-const FPS = 30 // the mockup's frame budget
+const FPS = 30 // the mockup's frame budget: the sky while something quick moves (S.quick)
+const SLOW_FPS = 15 // the sky while everything only drifts: under a pixel a drawing. A drawing costs Orca far more to show than to make
 const SHOT_MS = 3500 // a shooting star flies for this long after an agent finishes
 // Orbit periods in seconds (D13, slowed 1.6x on 2026-12-11): agents 100-135, planets 225-280; nothing is faster than 100.
 // Label sizes in px (2026-12-11): planet names 15, the sun's 17, a bot's 14; the rest of the panel's text is 13 or more (orbit.css).
@@ -25,16 +26,26 @@ const SHOT_MS = 3500 // a shooting star flies for this long after an agent finis
 const LABEL_SIZES = { small: { planet: 13, sun: 15, bot: 13 }, default: { planet: 15, sun: 17, bot: 14 }, large: { planet: 19, sun: 21, bot: 18 } }
 let FONT_PLANET = 15
 const IDLE_SIZE = 5.5 // an idle project's planet: small (and dim: skies.js idleDim)
+const PLANET_MIN = 7.5 // a busy one grows from here to PLANET_MAX with its agents: small enough to pass a planet on the next orbit
+const PLANET_MAX = 13.5
+const PLANET_NARROW = 1.15 // in the sidebar, where a world unit is about a px, every planet is this much larger
+const SUN_ROOM = 6 // world units the inner orbit's systems keep off the sun's own agents
+const SYSTEM_ROOM = 22 // a middling planet's reach with an agent on its orbit
+const INNER_MAX = 0.5 // of the seats' ring: the furthest a sun pushes the inner orbit out
+const DOT_SIZE = 2.9 // an agent's dot
+const NEAR = 2 // px a world unit: in a larger sky an agent's dot and its distance from its planet stop growing, so neighbours can pass
+const SYS_ROOM = IDLE_SIZE * 1.4 // of clear sky each system keeps round it: two of them stay a small planet's width apart where there is room
+const NO_RIM = 1.13 // with no bots round it the orbits take their room too
+const BELT_W = 7 // the belt's width at most, so it stays a thin band between two orbits
+const BELT_TALL = 1.35 // a sky taller for its width than this (the sidebar) has no belt: it would stretch the rocks into dashes
 let FONT_SUN = 17
 let FONT_BOT = 14 // a busy bot's label
 const LABEL_EDGE = 6 // px every label keeps inside the canvas edge (a host's rounded corner or border can cover the last few)
 const MOON_T0 = 100
 const MOON_TV = 36
-const PLANET_T0 = 225
-const PLANET_T1 = 280
 // The plane is seen from above by default. The view angle (the `tilt` setting, tilt.js) tips it toward the viewer: places on the
 // plane are projected (orbits become ellipses), bodies stay round and the same size, and nearer ones draw over farther ones.
-const REACH = 152 // world radius of the bezel, the outermost thing in the sky
+const REACH = 152 // world radius of the sky inside the bots' ring
 const SANS = '"Space Grotesk","Avenir Next","Helvetica Neue",system-ui,sans-serif'
 
 const $ = (id) => document.getElementById(id)
@@ -54,6 +65,8 @@ const S = {
   hoverId: null,
   hold: null, // screenshots only (orbit.hover.set): a body whose hover card is held open
   pinnedId: null,
+  star: OrbitStar.view([], 0), // what the star in the middle says (star.js), and whether the keyboard is on it with its card open
+  starFocus: false,
   cam: { x: 0, y: 0, k: 1 },
   tilt: 0, // the view angle in radians (tilt.js); 0 = top-down
   scenery: true, // the extra scenery (the `scenery` setting, scenery.js)
@@ -64,6 +77,10 @@ const S = {
   dt: 0,
   lastDraw: 0,
   raf: 0,
+  nap: 0, // the timer to the next slow drawing, while no refresh is asked for (napOn)
+  due: 0, // when that drawing is due, in the refresh's own time; 0 = at the next one
+  fast: false, // development only (orbit.pace.set): FPS all the time and a surface column a pixel, as before 2026-12-22, to measure what the two save
+  quick: false, // something moves that needs FPS: set by what moves it, anew each drawing
   pointer: { x: 0, y: 0 },
   w: 0,
   h: 0,
@@ -73,12 +90,9 @@ const S = {
   ox: 0,
   oy: 0,
   shots: new Map(), // agent key -> world position where its shooting star started
-  perf: { ring: new Float32Array(150), ball: new Float32Array(150), ballT: 0, n: 0 }, // ball = ms a frame spent drawing the planets' turning surfaces
+  perf: { ring: new Float32Array(150), ball: new Float32Array(150), ballT: 0, n: 0, n0: 0 }, // ball = ms a frame spent drawing the planets' turning surfaces
   settingsOpen: false,
   ranAt: -1, // performance.now() of the last frame that ran (kick's wake timer)
-  glide: new Map(), // bot id -> its glide between places (bots.js glide); kept across snapshots, so a new layout does not make a bot jump
-  glideScale: new Map(), // bot id -> its drawn scale, easing to PARK_SCALE and back
-  aroundR: 27,
   // Concept 3 (rail.js): the system's box is the canvas less the docked rail on the right; cx is its middle on screen
   railOn: false, // the bot ring is on, so there is a rail
   docked: false,
@@ -91,9 +105,11 @@ const S = {
   sw: 0,
   cx: 0,
   dl: 0, // the strip the open decide drawer takes off the left of a docked sky (refit)
-  cables: [], // [{ bot, planet, n }]: one per busy bot (rail.js cables)
+  seats: new Map(), // bot id -> what it wears in its seat: { busy, marks } (bots.js seatOf)
+  crew: new Map(), // planet (or sun) id -> the marks of the bots' workers there
+  lit: new Map(), // body id (and 'crew:' + planet id) -> how lit it is, 0.25 to 1 (lightUp)
+  litBot: null, // the bot whose workers' rail rows are lit now
   railRows: new Map(), // worker id -> its row element in the rail
-  shortAt: new Map(), // bot id -> the sky's clock when its label last had to be short (runPass, SHORT_HOLD_S)
   gen: 0, // a new layout (a snapshot): the layout pass runs again
   lay: null // the layout pass's last run (runPass)
 }
@@ -111,12 +127,8 @@ const BOT_STATE = { working: 'working', idle: 'idle', paused: 'paused' }
 const SUB_T = 24 // seconds a lap (the fastest thing in the sky, so it reads as busy; a still sky leaves them where they are)
 const SUB_FADE_MS = 90 * 1000 // src/subagents.ts FINISHED_SHOW_MS
 const SUB_MAX_DRAWN = 8 // more than this draws 8 and the card says how many
-// A bot's workers (concept 3): one cable from the bot to its planet with a count badge; the rail draws each worker as an astronaut
-// (bots.js drawAstronaut) at RAIL_ASTRO px. ASTRO_PX is the room a parked bot leaves between itself and its planet for the cable.
-const ASTRO_PX = 16
+// The rail draws each of a bot's workers as an astronaut (bots.js drawAstronaut), this many px high.
 const RAIL_ASTRO = 26
-const BADGE_R = 12
-const FONT_BADGE = 13
 // a rail row's look: need (snapshot.needs, rail.js cards), done or working; and its colour
 // failed: its dispatch settled as failed (rail.js cards)
 const rowLook = (w) => (w.need ? 'need' : w.state === 'done' ? (w.failed ? 'failed' : 'done') : 'working')
@@ -181,7 +193,7 @@ function putGlow(s, x, y, scale, alpha) {
 }
 // A planet is two layers (2026-12-11, variety + spin): a surface strip that turns, and a shade sprite that does not.
 // The strip is one texture of the planet's marks (look.js) laid out by longitude and by height up the sphere. Each frame it is mapped
-// onto the disc a pixel column at a time (longitude = asin of the column's offset from the center), so a mark slows and squashes
+// onto the disc two pixel columns at a time (longitude = asin of the column's offset from the center), so a mark slows and squashes
 // toward the edge like a real turning ball. The shade (lit side, terminator, rim) is drawn over it, turned toward the sun.
 const SURF_W = 1.5 // the strip is 1.5 turns wide (the first half repeated), so a column's source never has to wrap
 function makeSurface(look, r) {
@@ -324,7 +336,7 @@ function remap(b, surf, rb, idx, step) {
     caches.map.set(b.pid, m)
   }
   const x = m.x
-  const cols = Math.max(4, Math.round(2 * rb)) // one column a CSS pixel
+  const cols = Math.max(12, Math.round(S.fast ? 2 * rb : rb)) // one column for two CSS pixels: a dozen planets are mapped about 30 times a second between them, whatever the pace of the sky, and each column is a copy
   const pw = surf.width / surf.cw // strip pixels per logical unit
   const turnPx = surf.tw * pw // one turn of the strip, in its pixels
   const spin = idx * step
@@ -447,6 +459,7 @@ function resize() {
   cv.height = Math.round(h * dpr)
   g.setTransform(dpr, 0, 0, dpr, 0, 0)
   if (refit() && S.snap) showRail()
+  relayout()
   fitHeader()
   markMore() // the drawer is as tall as the panel at most
   dropSprites()
@@ -465,6 +478,7 @@ function dropSprites() {
 // Two edges: with the rail docked the open drawer takes its own strip and the sky fits what is left (in the sidebar the drawer opens over
 // the sky, which has no room to give); and with bots on the rim the sky is no larger than keeps every seat's ring in the panel (layout.js inset).
 const SEAT_R = REACH + OrbitBots.OUTSIDE
+const ORBITS_3 = 800 // px: from this wide the planets have up to three orbits, below it two (orbits.js)
 function refit() {
   if (!S.w) return false
   const flat = OrbitTilt.project(0, 1, S.tilt).y
@@ -475,17 +489,12 @@ function refit() {
   S.sw = S.w - f.railW
   S.dl = drawerStrip()
   const q = S.dl ? OrbitRail.fit(S.sw - S.dl, S.h, flat, false) : f
-  // the closed drawer's edge tab has the middle of the left edge: the rim passes to the right of it. Its room is kept while the tab is
-  // away too, so the sky does not shift each time the last wait is answered. With no bots the sky
-  // keeps its full size, and the tab lies over it only while an agent waits.
-  const tabW = S.railOn && !S.dl && S.snap && S.snap.decide && S.snap.decide.on !== false ? TAB_W : 0
   S.cx = S.dl + q.cx
   S.sx = q.sx
   S.sy = q.sy
   if (S.railOn) {
     const reach = OrbitBots.rimReachOf(q.sx)
-    S.sx = OrbitLayout.inset(q.sx, (S.sw - S.dl - tabW) / 2, SEAT_R, reach)
-    if (tabW) S.cx = Math.max(S.cx, tabW + SEAT_R * S.sx + reach)
+    S.sx = OrbitLayout.inset(q.sx, (S.sw - S.dl) / 2, SEAT_R, reach)
     S.sy = OrbitLayout.inset(q.sy * flat, S.h / 2, SEAT_R, reach) / flat
   }
   fitAway()
@@ -493,7 +502,7 @@ function refit() {
 }
 // The folded "Since 9:41 · ..." line with no docked rail lies over the sky's top right corner. It takes the widest form (it wraps) that
 // clears the whole ring the rim's seats turn through, so no bot ever passes under it; when none does, the sky gets a little smaller until
-// one does. S.awayBox is its box, or null: a fixed thing in the layout pass, as the edge tab is, so no label lands on it either.
+// one does. S.awayBox is its box, or null: a fixed thing in the layout pass, so no label lands on it either.
 const AWAY_AT = { top: 12, right: 14, max: 352, min: 160, step: 24, gap: 6 } // px; top and right as orbit.css .away
 function fitAway() {
   S.awayBox = null
@@ -525,13 +534,28 @@ const syOf = () => S.sy * S.cam.k
 const scrX = (x) => S.cx + (x - S.cam.x) * sxOf()
 const scrY = (y) => S.h / 2 + OrbitTilt.project(0, y - S.cam.y, S.tilt).y * syOf()
 const ryOf = (r) => OrbitTilt.project(0, r, S.tilt).y * syOf() // an orbit's half-height on screen
+const ringRy = (r) => ryOf(r.kind === 'ring' ? r.r * roundY() : r.ry) // a ring's: a worktree's round its planet, or an orbit's
 const depthOf = (b) => OrbitTilt.project(b.x, b.y, S.tilt).z // larger is nearer the viewer
 const rpx = (size) => size * sxOf() // a size in px; circles stay circles
+// The star in the middle (star.js): its radius in px at the zoom k. A sun that is set has its own size, never under the star's, so the
+// count fits it too.
+const STAR = { px: 29, small: 19, narrow: 600, light: { calm: 5, burn: 3.4, old: 5 }, made: [19, 29, 36] } // narrow: the sidebar, px; light: how far it reaches, in star radii; made: the sizes its picture is painted at
+const starR = (k = S.cam.k) => Math.max(S.w < STAR.narrow ? STAR.small : STAR.px, S.byId.get('sun').size * S.sx) * k
 
 // ---------------------------------------------------------------- layout
 
+const grownBy = () => (S.w < STAR.narrow ? PLANET_NARROW : 1)
+const nearK = () => Math.min(1, NEAR / S.sx)
+const sizeClass = () => (S.w >= ORBITS_3) + '|' + (S.w < STAR.narrow) + '|' + nearK().toFixed(2) // what of the panel's size the layout itself depends on
+/** After the sky fits again: laid out again when that asks for another number of orbits, or other sizes. */
+function relayout() {
+  if (!S.snap || sizeClass() === S.sizeClass) return
+  layout(S.snap)
+  place() // else a click before the next frame finds every body in the middle
+}
 function layout(snap) {
   S.gen++
+  S.sizeClass = sizeClass()
   S.bodies = []
   S.byId = new Map()
   S.rings = []
@@ -541,6 +565,7 @@ function layout(snap) {
     S.byId.set(b.id, b)
     return b
   }
+  const near = nearK()
   const wtRings = [] // worktree rings (kind 'ring'): hoverable, never a dot
   // Turn one planSystem result into bodies: one dot per agent, on its ring or straight round the parent.
   const addSystem = (parent, plan, project) => {
@@ -554,7 +579,7 @@ function layout(snap) {
     for (const d of plan.dots) {
       const a = d.agent
       const id = 'a:' + a.key
-      const b = { id, kind: 'moonlet', parent, size: 2.9, agent: a, name: a.task || a.title || a.agent, branch: d.branch, worktree: d.worktree, project, ring: d.ring ? ringOf.get(d.ring) : null, x: 0, y: 0 }
+      const b = { id, kind: 'moonlet', parent, size: DOT_SIZE * near, agent: a, name: a.task || a.title || a.agent, branch: d.branch, worktree: d.worktree, project, ring: d.ring ? ringOf.get(d.ring) : null, x: 0, y: 0 }
       b.phase0 = (d.slot / d.n) * TAU + ((hash(id) % 100) / 100) * 0.3
       b.orbitR = d.orbitR
       b.T = MOON_T0 + (hash(id) % MOON_TV)
@@ -575,53 +600,64 @@ function layout(snap) {
   const sun = add({ id: 'sun', kind: 'sun', hidden: noSun, mode: sunInfo.mode, parent: null, size: sunSize, agent: snap.sunAgent, name: sunInfo.label, label: sunInfo.label, project: sunInfo.project, branch: null, x: 0, y: 0, orbitR: 0, T: 1, phase0: 0, count: innerN })
 
   // the sun project's agents orbit the sun directly (one worktree) or on one ring per worktree (D21)
-  const sunPlan = OrbitSystem.planSystem(own.inner, sunSize + 8) // +8: clear of the sun's bloom, so the dots read
+  const sunPlan = OrbitSystem.planSystem(own.inner, sunSize + 8, near) // +8: clear of the sun's bloom, so the dots read
   addSystem(sun, sunPlan, sunInfo.project)
 
-  // planets: every sidebar-visible project (D7, changed 2026-12-11), busy or idle. The worker sorts them by name, so a project keeps
-  // its ring and its starting angle whether it is busy or idle: a ring by rank, an angle by rank on the golden angle, a lap by id.
+  // planets: every sidebar-visible project (D7, changed 2026-12-11), busy or idle, each on one of a few orbits round the star, the most
+  // used inside (orbits.js). A project keeps its orbit and its place on it all day, busy or idle.
   // An idle one is small and dim and has no dots; a busy one grows with its agents.
-  const n = snap.planets.length
-  const firstR = noSun ? 44 : Math.max(sunSize + 17, sunPlan.outerR + 9) + 34
-  const step = n > 1 ? Math.min(18, (REACH - 8 - firstR) / (n - 1)) : 0
-  own.planets.forEach((p, i) => {
+  // The orbits are cut by the day's order over every project there is, so a scoreboard filter moves nobody either (an older worker sends no
+  // order: then as listed).
+  const all = S.raw || snap
+  const ids = all.planets.map((p) => p.id)
+  const today = all.orbits && all.orbits.order.length ? all.orbits : { order: ids, of: ids.length }
+  const day = { of: today.of, order: [...new Set([...today.order, ...ids])] } // every planet the snapshot has is drawn, named in the order or not
+  const wide = S.w >= ORBITS_3
+  const R = S.railOn ? SEAT_R : SEAT_R * NO_RIM
+  const sunOut = noSun ? 0 : Math.max(starR(1) / S.sx, sunPlan.outerR + SUN_ROOM)
+  const orbits = OrbitOrbits.plan({ order: day.order, of: day.of, wide, inner: noSun ? 0 : Math.min(INNER_MAX, (sunOut + SYSTEM_ROOM) / R) })
+  const grown = grownBy()
+  own.planets.forEach((p) => {
     const agents = p.moons.reduce((s, m) => s + m.agents.length, 0) + (own.extra.get('p:' + p.id) || 0)
     const idle = !p.live
-    const size = idle ? IDLE_SIZE : grow(agents, 9, 19)
+    const size = grown * (idle ? IDLE_SIZE : grow(agents, PLANET_MIN, PLANET_MAX))
+    const { ring, u } = orbits.at.get(p.id)
+    const { rx, ry, T } = orbits.rings[ring]
     const look = SKY.look(OrbitLook.planetLook(p.id)) // colours, pattern, tilt and spin from a hash of the project id (look.js)
-    const planet = add({ id: 'p:' + p.id, kind: 'planet', parent: sun, size, name: p.name, idle, rank: i, look, color: look.base, pid: p.id, count: agents, orbitR: firstR + i * step, T: PLANET_T0 + (hash(p.id) % (PLANET_T1 - PLANET_T0 + 1)), phase0: (i * 2.399963) % TAU, x: 0, y: 0 })
+    const planet = add({ id: 'p:' + p.id, kind: 'planet', parent: sun, size, name: p.name, idle, rank: day.order.indexOf(p.id), look, color: look.base, pid: p.id, count: agents, orbit: ring, orbitR: rx * R, orbitRy: ry * R, T, u, x: 0, y: 0 })
     // a live planet with no agent plans no dot and no ring: it is drawn live-but-quiet (rule 4)
-    addSystem(planet, OrbitSystem.planSystem(p.moons, size), p.name)
+    const plan = OrbitSystem.planSystem(p.moons, size, near)
+    planet.outerR = plan.outerR
+    addSystem(planet, plan, p.name)
   })
 
-  // Orca bots (the `bots` setting): stations and satellites on one ring outside the bezel, apart from the planets. snap.bots is
+  // Orca bots (the `bots` setting): stations and satellites on one ring outside the planets' orbits. snap.bots is
   // missing while the worker and the panel are on different versions, and empty when the setting is off: then nothing is added.
-  // Orbit 1.2 (concept 2, "Docked at home"): a bot's home is its first bound project the sky draws (the worker names each one's body,
-  // null when hidden or unchecked); it docks there and keeps no rim seat. Its other drawn bound projects get a dotted lane.
-  const drawnHome = (id) => !!id && (id === 'sun' ? !noSun : !!S.byId.get(id) && S.byId.get(id).kind === 'planet')
-  const boundTo = (x) => [...new Set((Array.isArray(x.projects) ? x.projects : []).map((q) => q && q.planet).filter(drawnHome))]
-  const homeOf = (x) => boundTo(x)[0] || null
-  const botPlan = OrbitBots.planBots(snap.bots, REACH, hash, homeOf)
+  // Every bot keeps a seat (docs/DESIGN.md, "Where bots sit"), bound or not, and the seats are dealt over every bot there is, so
+  // a scoreboard filter leaves those it shows where they were.
+  const botPlan = OrbitBots.planBots((S.raw || snap).bots, REACH, hash)
   const botById = new Map((snap.bots || []).map((x) => [x.id, x]))
-  // Each bot's place comes from its state (bots.js placeOf): its rim seat (orbitR, phase0 below; every seat turns with one period,
-  // RIM_T, so they stay evenly spaced), round the middle, docked or parked by a planet; place() puts it there each frame. Its workers are
-  // not drawn in the sky (concept 3): one cable runs from it to the planet it parks by, with how many it has out, and the rail names each
-  // worker (rail.js).
-  S.aroundR = Math.max(OrbitBots.AROUND_R, (noSun ? 0 : Math.max(sunSize, sunPlan.outerR) + 8) + 22) // round the middle, clear of a sun
+  // Its seat is orbitR and phase0 below; every seat turns with one period, RIM_T, so they stay evenly spaced. place() puts it there each frame.
   for (const it of botPlan.items) {
     const bot = botById.get(it.id)
-    const bound = boundTo(bot)
-    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: 1, bot, name: bot.name, home: bound[0] || null, lanes: bound.slice(1), orbitR: it.orbitR, T: OrbitBots.RIM_T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
+    if (!bot) continue // a filter hides it: its seat stays empty
+    add({ id: 'bot:' + it.id, kind: 'bot', parent: sun, size: it.hit, hit0: it.hit, botSize: it.size, scale: OrbitBots.RIM_SCALE, bot, name: bot.name, orbitR: it.orbitR, T: OrbitBots.RIM_T, phase0: (it.slot / it.n) * TAU + 0.6, x: 0, y: 0 })
   }
   const drawn = (id) => {
     const at = id === 'sun' ? (noSun ? null : sun) : S.byId.get(id)
     return !!at && (at.kind === 'planet' || at.kind === 'sun')
   }
-  // stuck workers (the slack cable): working with no progress for the gear's "Stuck after" (rail.js quietOf), judged when a snapshot lands
+  // stuck workers: working with no progress for the gear's "Stuck after" (rail.js quietOf), judged when a snapshot lands
   // and again each STUCK_TICK_MS (a worker can go quiet with no new snapshot)
   const now = Date.now()
   const after = stuckAfterMs(snap)
-  S.cables = OrbitRail.cables(snap.bots, drawn, now, after)
+  // each bot's marks in its seat, and each planet's: every worker is a diamond in both places (bots.js seatOf, crewSpots)
+  const markOf = (w) => (NEED.worker(w) ? 'need' : w.state === 'done' || w.state === 'finished' ? (w.outcome === 'failed' ? 'failed' : null) : Number.isFinite(w.progressAt) && OrbitRail.quietOf(w, now, after, NEED) !== null ? 'stuck' : 'working')
+  S.markOf = markOf // the hover card says the same of each worker (workerLine)
+  S.seats = new Map((snap.bots || []).map((x) => ['bot:' + x.id, OrbitBots.seatOf(x, markOf)]))
+  const kindsAt = new Map()
+  for (const w of (snap.bots || []).flatMap((x) => (Array.isArray(x.astronauts) ? x.astronauts : []))) if (drawn(w.planet)) kindsAt.set(w.planet, [...(kindsAt.get(w.planet) || []), markOf(w)])
+  S.crew = new Map([...kindsAt].map(([id, kinds]) => [id, OrbitBots.marksFor(kinds)]).filter(([, m]) => m.length))
   const cardsOf = (bots) => OrbitRail.cards(bots, (id) => (drawn(id) ? (id === 'sun' ? sun.name || 'the sun' : S.byId.get(id).name) : null), now, after, NEED)
   S.rail = cardsOf(snap.bots)
   // how many workers a filter leaves out of the list (renderRail says so)
@@ -636,17 +672,17 @@ function layout(snap) {
   ].filter((x) => x.todo && drawn(x.planet))
   S.stars = OrbitRail.winStars(S.winLists, now)
 
-  // faint rings: the planets' own orbits round the sun (the bezel is drawn on its own), and the worktree rings added by addSystem
+  // faint rings: the planets' own orbits round the sun, and the worktree rings added by addSystem
   const seen = new Set()
   for (const b of S.bodies) {
     if (b.kind !== 'planet') continue
     const key = b.parent.id + '|' + b.orbitR
     if (seen.has(key)) continue
     seen.add(key)
-    S.rings.push({ id: 'o:' + b.id, kind: 'orbit', parent: b.parent, r: b.orbitR, idle: !!b.idle })
+    S.rings.push({ id: 'o:' + b.id, kind: 'orbit', parent: b.parent, r: b.orbitR, ry: b.orbitRy })
   }
   S.rings.push(...wtRings)
-  if (botPlan.ring) S.rings.push({ id: 'o:bots', kind: 'orbit', parent: sun, r: botPlan.ring.r, idle: false })
+  if (botPlan.ring) S.rings.push({ id: 'o:bots', kind: 'orbit', parent: sun, r: botPlan.ring.r, ry: botPlan.ring.r })
 
   // constellation links: the agents of one project (the sun's system counts as one), in order
   S.links = []
@@ -665,37 +701,46 @@ function rootOf(b) {
 
 // ---------------------------------------------------------------- frame
 
+// A planet's angle on its orbit at clock t: every planet of one orbit goes at one speed by the distance it covers, so they stay evenly spread
+// however tall or wide the sky is (orbits.js).
+const planetAngle = (b, t) => OrbitOrbits.angleAt((b.orbitRy * S.sy * OrbitTilt.project(0, 1, S.tilt).y) / (b.orbitR * S.sx), b.u + (S.reduced ? 0 : t / b.T))
+// How much a planet's own system is stretched up and down against the sky's plane, so its agents go round it in a circle (or close to it),
+// clear of the planet, however tall or wide the sky is.
+const ROUND_MIN = 0.85
+const roundY = () => {
+  const sky = (S.sy * OrbitTilt.project(0, 1, S.tilt).y) / S.sx
+  return clamp(sky, ROUND_MIN, 1) / sky
+}
 // Where every agent's dot is at clock t, given where the bodies are (at(id) -> { x, y } in world units): on its orbit round its planet or the
-// sun; but a planet a bot's cable runs to has its own agents on the side away from the cable, so a person's sessions and a bot's crew never
-// mix: they fan over at most AWAY_SPAN there, each on its own orbit radius (its worktree ring, if any), with a slow sway under full motion.
+// sun; but a planet with a bot's workers by it has its own agents across from their diamonds (crew: planet id -> the diamonds' angle on
+// screen), so a person's sessions and a bot's crew never mix: they fan over at most AWAY_SPAN there, each on its own orbit radius (its worktree ring, if any), with a slow sway under full motion.
 // The frame (place) and the layout pass (runPass) both ask this, so the pass knows where a dot will be drawn.
 const AWAY_SPAN = Math.PI * 0.8
-function agentSpots(t, at) {
+function agentSpots(t, at, crew) {
   const out = new Map()
-  const away = new Map() // planet (or sun) id -> the first bot whose cable runs to it
-  for (const c of S.cables) if (!away.has(c.planet) && at(c.planet) && at('bot:' + c.bot)) away.set(c.planet, 'bot:' + c.bot)
+  const ry = roundY()
   const groups = new Map()
   for (const b of S.bodies) {
     if (b.kind !== 'moonlet') continue
-    if (away.has(b.parent.id)) {
+    if (crew.has(b.parent.id)) {
       if (!groups.has(b.parent.id)) groups.set(b.parent.id, [])
       groups.get(b.parent.id).push(b)
       continue
     }
     const p = at(b.parent.id)
     const ang = b.phase0 + (S.reduced ? 0 : (TAU * t) / b.T)
-    out.set(b.id, { x: p.x + Math.cos(ang) * b.orbitR, y: p.y + Math.sin(ang) * b.orbitR })
+    out.set(b.id, { x: p.x + Math.cos(ang) * b.orbitR, y: p.y + Math.sin(ang) * b.orbitR * ry })
   }
   for (const [id, list] of groups) {
     const p = at(id)
-    const o = at(away.get(id))
-    const base = Math.atan2(p.y - o.y, p.x - o.x)
+    // the angle across from the diamonds, from the screen back to the plane
+    const base = Math.atan2(-Math.sin(crew.get(id)) / (OrbitTilt.project(0, 1, S.tilt).y * S.sy * ry), -Math.cos(crew.get(id)) / S.sx)
     const n = list.length
     const span = Math.min(AWAY_SPAN, 0.6 * (n - 1))
     const sway = S.reduced ? 0 : 0.12 * Math.sin((TAU * t) / 40 + (hash(id) % 100) / 16)
     list.forEach((b, i) => {
       const a = base + sway + (n === 1 ? 0 : -span / 2 + (i * span) / (n - 1))
-      out.set(b.id, { x: p.x + Math.cos(a) * b.orbitR, y: p.y + Math.sin(a) * b.orbitR })
+      out.set(b.id, { x: p.x + Math.cos(a) * b.orbitR, y: p.y + Math.sin(a) * b.orbitR * ry })
     })
   }
   return out
@@ -705,9 +750,9 @@ function agentSpots(t, at) {
 const dotReach = (a, size) => (isNeed(a) ? Math.max(11.5, size * 1.1, size + 5.9) : isFailed(a) ? Math.max(5.5, size * 0.86) + 0.7 : Math.max(2.8, size) + 0.7)
 
 // ---------------------------------------------------------------- the layout pass (layout.js)
-// Where every labelled thing goes (planets, parked and docked bots, bot labels, planet names, the sun's name, the hover card) is decided
+// Where every labelled thing goes (planets, the diamonds by them, bot labels, planet names, the sun's name, the hover card) is decided
 // together by one pass, OrbitLayout.solve, with one test: inside the panel, on nothing placed before it. It runs when the layout changes
-// (a snapshot, the panel's size, the view angle, the label size, a hover, the drawer's edge tab, a zoom) and once per layout step
+// (a snapshot, the panel's size, the view angle, the label size, a hover, a zoom) and once per layout step
 // (STEP_S of the sky's clock), never per frame, so nothing hops between spots from one frame to the next.
 // Why a step and not a reserved orbit band: a planet sweeps its whole orbit, so reserving the band would keep every label off every orbit
 // and leave nowhere to put one. Per step, the pass places everything at the step's start and checks each shape over the band it sweeps
@@ -716,73 +761,76 @@ const dotReach = (a, size) => (isNeed(a) ? Math.max(11.5, size * 1.1, size + 5.9
 // line between its places at the step's two ends (over one second an orbit's arc is within a hundredth of a px of that line), and every
 // bot and label keeps its offset from what it is anchored to.
 const STEP_S = 1
-const TAB_W = 26 // the decide drawer's edge tab (orbit.css .decide-tab): left 0, vertically centred; nothing in the sky lies under it (refit, runPass)
-const TAB_H = 128
-const SHORT_HOLD_S = 120 // seconds of the sky's clock a label keeps its short form after it last needed it, so it does not switch back and forth
 const LABEL_GAP = 2 // px a label keeps off everything else
+const NAME_ROOM = [20, 17, 14, 11, 8, 5] // px a planet's name keeps off its neighbours, with their names, dots and diamonds: the most it has a spot for
+const NAME_GOOD = 2 // the step of NAME_ROOM (14 px) at which a name stays where it is
+const NAME_HOP = 6 // px a name's offset changes in one step before it counts as a move and not a slide along the panel's edge
+const NAME_BACK_S = 12 // seconds before a planet's name may go back to the spot it left, so it is never seen to hop to and fro
 const FAR_ROWS = 1.6 // rows (of a bot label's height) its middle line may sit from its bot's drawing and still read as that bot's
 const DOT_URGENT = 1000 // how bad it is to cover an amber or red dot, and a plain one, against 1 for anything else (layout.js weight)
 const DOT_PLAIN = 0.02
-const PARK_PAD = 3 // px a parked or docked bot keeps off everything else
+const DOT_ROOM = 6 // px past the ring its agents are on that a planet keeps off the star: a dot, and a little sky
+const STAR_CLEAR = 2.2 // star radii that names and labels keep off the star while they can, so none lies in its brightest light
 
-// Where the planets (and the bad controls' bots round the middle) are at clock t, in world units: each on its orbit, then the force field
-// (field.js) keeps their keep-out circles apart, and off the rim seats, which never move for them.
-function bodiesAt(t, rim) {
+// Where the planets are at clock t, in world units: each on its orbit, then the force field
+// (field.js) keeps their keep-out circles apart, and off the rim seats and the star in the middle, which never move for them.
+function bodiesAt(t, seats) {
   const at = new Map([['sun', { x: 0, y: 0 }]])
   const ang = (b) => b.phase0 + (S.reduced ? 0 : (TAU * t) / b.T)
   const planets = S.bodies.filter((b) => b.kind === 'planet')
-  const pts = planets.map((b) => ({ x: Math.cos(ang(b)) * b.orbitR, y: Math.sin(ang(b)) * b.orbitR, r: b.size }))
-  const around = rim.around.map((b, i) => ({ ...OrbitBots.aroundSpots(rim.around.length, S.aroundR)[i], r: OrbitBots.keepOf(b.bot.kind, b.botSize, S.sx) }))
-  const seats = rim.seats.map((b) => ({ x: Math.cos(ang(b)) * b.orbitR, y: Math.sin(ang(b)) * b.orbitR, r: rim.reach.get(b.id) / S.sx, fixed: true }))
+  // how far a planet's system reaches: its agents' dots, and its bots' diamonds
+  const reach = (b) => Math.max(b.outerR ? b.outerR + DOT_ROOM / S.sx : b.size, S.crew.has(b.id) ? OrbitBots.crewReach(S.crew.get(b.id), b.size * S.sx, crewPx(S.sx)) / S.sx : 0)
+  const grown = grownBy()
+  const pts = planets.map((b) => {
+    const a = planetAngle(b, t)
+    return { x: Math.cos(a) * b.orbitR, y: Math.sin(a) * b.orbitRy, r: b.size, out: Math.max(b.size + DOT_ROOM / S.sx, reach(b)), sys: reach(b) + SYS_ROOM * grown }
+  })
+  const rim = seats.map((b) => ({ x: Math.cos(ang(b)) * b.orbitR, y: Math.sin(ang(b)) * b.orbitR, r: b.wide / S.sx, fixed: true }))
   const ky = OrbitTilt.project(0, S.sy / S.sx, S.tilt).y // the field measures on screen, so its circles are circles
-  const all = [...pts, ...around, ...seats]
+  const star = { x: 0, y: 0, r: starR(1) / S.sx, core: true }
+  const all = [...pts, ...rim, star]
   const push = OrbitField.separate(all, { ky, center: { x: 0, y: 0 } })
-  ;[...planets, ...rim.around, ...rim.seats].forEach((b, i) => at.set(b.id, { x: all[i].x + push[i].dx, y: all[i].y + push[i].dy }))
+  ;[...planets, ...seats].forEach((b, i) => at.set(b.id, { x: all[i].x + push[i].dx, y: all[i].y + push[i].dy }))
   return at
 }
 
+const CREW_ROOM = 12 // px of spare sky round a planet's diamonds when they take a new side
+// Half a plain diamond's height by a planet, in px: about an agent's dot, never too small to tell its shape.
+const crewPx = (u) => clamp(2.9 * u * 0.85, 4.4, 8)
 // The run's inputs that are not the clock: when one changes, the pass runs again.
 function passKey(k) {
-  const tab = $('decide-tab')
-  return [k, S.gen, S.w, S.h, S.sw, S.dl, S.sx, S.sy, S.cx, S.tilt, FONT_PLANET, FONT_SUN, FONT_BOT, S.hoverId, S.pinnedId, !tab.hidden, String(S.awayBox), (S.stars || []).map((s) => s.planet).join(), S.zoomId, S.reduced, S.scenery].join('|')
+  return [k, S.gen, S.w, S.h, S.sw, S.dl, S.sx, S.sy, S.cx, S.tilt, FONT_PLANET, FONT_SUN, FONT_BOT, S.hoverId, S.pinnedId, String(S.awayBox), (S.stars || []).map((s) => s.planet).join(), S.zoomId, S.reduced, S.scenery].join('|')
 }
 
-// A bot's label: its text, or null when it has none (an idle, paused or waiting bot on the rim; the amber ring, the edge tab and the
-// drawer say one waits). A working bot: its name, the state and how long; one with workers out, how many; a docked bot at rest, its
-// name.
-function botLabelOf(b, where) {
-  const nSub = OrbitBots.moonSubs(b.bot).filter((x) => x.state === 'working').length // a worker drawn as an astronaut is not counted twice
-  const nAstro = OrbitBots.liveAstronauts(b.bot).length
-  const busy = b.bot.state === 'working'
-  const dock = where === 'dock'
-  const plain = !busy && !nSub && !nAstro
-  if (plain && !dock) return null
-  const subTxt = nSub + (nSub === 1 ? ' subagent' : ' subagents')
-  const head = b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name
-  const txt = plain ? head : busy ? head + ' · working' + (b.bot.since ? ' ' + fmtClock(b.bot.since) : '') + (nSub ? ' · ' + subTxt : '') : nSub ? head + ' · ' + subTxt + ' working' : head + ' · ' + nAstro + (nAstro === 1 ? ' worker' : ' workers') + ' out'
-  return { txt, dock, plain, head }
+// A bot's label: its name while it is at work, else null (the amber ring, the star and the drawer say one waits). How long and what on are
+// in the hover card and the rail.
+function botLabelOf(b) {
+  if (!S.seats.get(b.id).busy) return null
+  return b.name.length > 18 ? b.name.slice(0, 17) + '…' : b.name
 }
 
-// One run of the pass for layout step k. Returns where each bot sits (a world offset from its planet), and where each label goes (a px
-// offset from what it labels), for place() and render() to use until the next run.
+// One run of the pass for layout step k. Returns where each body is at the step's two ends, and where each label goes
+// (a px offset from what it labels), for place() and render() to use until the next run.
 function runPass(k, key) {
   const t0 = k * STEP_S
   const t1 = S.reduced ? t0 : t0 + STEP_S
-  // a label's hold on its short form is for a sky that runs on: another size (a resize, the drawer) or a jump of the clock starts afresh
+  // a label's hold on its spot is for a sky that runs on: another size (a resize, the drawer) or a jump of the clock starts afresh
   const fitNow = [S.sx, S.sy, S.cx, S.zoomId, FONT_BOT].join('|')
-  const starWas = S.shortFit === fitNow && S.lay ? S.lay.stars : new Map() // a star keeps its spot while it is clear, so it does not hop
-  if (S.shortFit !== fitNow || (S.lay && Math.abs(t0 - S.lay.t0) > 5 * STEP_S)) S.shortAt.clear()
-  S.shortFit = fitNow
+  const starWas = S.passFit === fitNow && S.lay ? S.lay.stars : new Map() // a star keeps its spot while it is clear, so it does not hop
+  const runsOn = !!S.lay && S.passFit === fitNow && Math.abs(t0 - S.lay.t0) <= 5 * STEP_S
+  // where a label was from its bot or planet in the last run (a box's middle): it keeps that spot while it can (layout.js was)
+  const labWas = runsOn ? S.lay.labs : new Map()
+  const nameWas = runsOn ? S.lay.names : new Map()
+  const wasAt = (o, x, y) => (o ? [x + o.ox, y + (o.mid == null ? o.oy : o.mid)] : undefined)
+  S.passFit = fitNow
   const sun = S.byId.get('sun')
   const bots = S.bodies.filter((b) => b.kind === 'bot')
-  const whereOf = new Map(bots.map((b) => [b.id, OrbitBots.placeOf(b.bot, b.home)]))
-  const lookOf = (b) => OrbitBots.lookOf(b.bot.state, NEED.bot(b.bot))
-  const rim = { around: bots.filter((b) => whereOf.get(b.id) === 'around'), seats: bots.filter((b) => whereOf.get(b.id) === 'rim'), reach: new Map() }
-  for (const b of rim.seats) rim.reach.set(b.id, OrbitBots.solidReachOf(b.bot.kind, b.botSize * OrbitBots.RIM_SCALE, S.sx, lookOf(b)))
-  const A0 = bodiesAt(t0, rim)
-  const A1 = bodiesAt(t1, rim)
+  const seatPx = (b) => b.botSize * OrbitBots.RIM_SCALE * S.sx
+  for (const b of bots) b.wide = OrbitBots.seatReach(b.bot.kind, seatPx(b), S.seats.get(b.id), NEED.bot(b.bot)) // px round its seat that are its own
+  const A0 = bodiesAt(t0, bots)
+  const A1 = bodiesAt(t1, bots)
   const fy = OrbitTilt.project(0, 1, S.tilt).y
-  // screen at the zoom kz (1: the whole sky). Bodies are placed on the whole sky, so a zoom never moves a bot round its planet; labels are
+  // screen at the zoom kz (1: the whole sky). Bodies are placed on the whole sky, so a zoom never moves a planet's diamonds; labels are
   // placed at the zoom the camera is going to (a zoomed sky crops on purpose: no panel edge then).
   const zk = S.zoomId ? camTarget().k : 1
   const view = (kz) => (x, y) => [S.cx + x * S.sx * kz, S.h / 2 + y * fy * S.sy * kz]
@@ -797,119 +845,75 @@ function runPass(k, key) {
     const a = b.phase0 + (S.reduced ? 0 : (TAU * t) / b.T)
     return { x: Math.cos(a) * b.orbitR, y: Math.sin(a) * b.orbitR }
   }
-  for (const b of rim.seats) {
+  for (const b of bots) {
     A0.set(b.id, seatAt(b, t0))
     A1.set(b.id, seatAt(b, t1))
   }
-  const tab = $('decide-tab').hidden ? [] : [{ b: [0, S.h / 2 - TAB_H / 2, TAB_W, S.h / 2 + TAB_H / 2], owner: 'chrome' }]
-  if (S.awayBox) tab.push({ b: S.awayBox, owner: 'chrome' })
+  const chrome = S.awayBox ? [{ b: S.awayBox, owner: 'chrome' }] : []
   const panel = [S.dl, 0, S.sw, S.h]
-  // a bot's cable badges at (x, y) px on the whole sky: on its busy ring (at scale) toward each planet it has workers by
-  const badgesOf = (b, scale) => {
-    const ring = (OrbitBots.keepOf(b.bot.kind, b.botSize * scale, S.sx) / 1.2) * S.sx
-    const toward = S.cables.filter((c) => c.bot === b.bot.id && A0.has(c.planet)).map((c) => view(1)(A0.get(c.planet).x, A0.get(c.planet).y))
-    return (x, y) => toward.map((q) => {
-      const d = Math.hypot(q[0] - x, q[1] - y) || 1
-      return { c: [x + ((q[0] - x) / d) * ring, y + ((q[1] - y) / d) * ring, BADGE_R + 2] }
-    })
-  }
-  // a bot's drawing at (x, y) px on the whole sky, as discs (bots.js solidPartsOf: the hub or its ring, and each wing), turned to the sun
+  // a bot's drawing at (x, y) px on the whole sky, as discs (bots.js seatParts: the hub or its ring, each wing, its diamonds), turned to the sun
   const sun1 = view(1)(0, 0)
-  const solidOf = (b, scale) => (x, y) => OrbitBots.solidPartsOf(b.bot.kind, b.botSize * scale, S.sx, lookOf(b), x, y, Math.atan2(sun1[1] - y, sun1[0] - x))
-  // the bodies on their orbits and seats, as discs at the zoom kz (with a seated bot's badges, when it has a cable out)
+  const solidOf = (b) => (x, y) => OrbitBots.seatParts(b.bot.kind, seatPx(b), S.seats.get(b.id), NEED.bot(b.bot), x, y, Math.atan2(sun1[1] - y, sun1[0] - x))
+  // the bodies on their orbits and seats, as discs at the zoom kz
   const fixedAt = (kz) => {
     const to = view(kz)
     const out = []
-    if (!sun.hidden) out.push({ c: [...to(0, 0), sun.size * S.sx * kz], owner: 'sun' })
+    out.push({ c: [...to(0, 0), starR(kz)], owner: 'sun' }, { c: [...to(0, 0), starR(kz) * STAR_CLEAR], owner: 'sun', only: 'labels', weight: DOT_PLAIN })
     for (const b of S.bodies) {
-      if (b.kind === 'planet') out.push({ c: [...to(A0.get(b.id).x, A0.get(b.id).y), b.size * S.sx * kz], v: moveOf(to, b.id), owner: b.id })
-      else if (b.kind === 'bot' && (whereOf.get(b.id) === 'rim' || whereOf.get(b.id) === 'around')) {
-        const seat = whereOf.get(b.id) === 'rim'
-        const scale = seat ? OrbitBots.RIM_SCALE : 1
+      if (b.kind === 'planet') out.push({ c: [...to(A0.get(b.id).x, A0.get(b.id).y), b.size * S.sx * kz], v: moveOf(to, b.id), owner: b.id, group: b.id })
+      else if (b.kind === 'bot') {
         const at = to(A0.get(b.id).x, A0.get(b.id).y)
         const v = moveOf(to, b.id)
-        if (kz === 1) for (const q of [...solidOf(b, scale)(...at), ...badgesOf(b, scale)(...at)]) out.push({ ...q, v, owner: b.id })
-        else out.push({ c: [...at, (seat ? rim.reach.get(b.id) : OrbitBots.solidReachOf(b.bot.kind, b.botSize, S.sx, lookOf(b))) * kz], v, owner: b.id })
+        if (kz === 1) for (const q of solidOf(b)(...at)) out.push({ ...q, v, owner: b.id })
+        else out.push({ c: [...at, b.wide * kz], v, owner: b.id })
       }
     }
     return out
   }
 
-  // 1. Parked and docked bots, in order, beside their planet on the whole sky: the first of its spots (bots.js parkSpots) where its
-  // drawing (wings or ring) and its cable's count badge land on nothing, and its whole drawing (the halo too, while it works) is inside.
+  // 1. What sits by a planet, on the whole sky.
   const to1 = view(1)
   const items = []
-  const botOut = new Map()
-  for (const b of bots) {
-    const where = whereOf.get(b.id)
-    if (where === 'rim' || where === 'around') {
-      botOut.set(b.id, { where, anchor: null })
-      continue
-    }
-    const p = where === 'parked' ? S.byId.get(OrbitBots.parkPlanet(b.bot)) : S.byId.get(b.home)
-    if (!p || !A0.has(p.id)) {
-      whereOf.set(b.id, 'rim')
-      botOut.set(b.id, { where: 'rim', anchor: null })
-      continue
-    }
-    const dock = where === 'docked'
-    const busy = OrbitBots.isBusy(b.bot.state, NEED.bot(b.bot))
-    // a docked bot at rest is drawn smaller; docked and busy (its halo and pill on the dock), or parked, at PARK_SCALE
-    const scale = dock && !busy && OrbitBots.liveAstronauts(b.bot).length === 0 ? OrbitBots.DOCK_SCALE : OrbitBots.PARK_SCALE
-    const reach = b.hit0 * scale
-    const solid = OrbitBots.solidReachOf(b.bot.kind, b.botSize * scale, S.sx, lookOf(b))
-    const drawn = solidOf(b, scale)
-    const ext = OrbitBots.drawnReachOf(b.bot.kind, b.botSize * scale, S.sx, busy) * S.sx
-    // parked: its cable and count badge run in the open between it and the planet. Docked: no cable runs to its home (a cable means work
-    // away), so it sits close, its drawing just clear of the planet.
-    const room = OrbitBots.PARK_GAP + (dock ? Math.max(0, ext / S.sx - reach) : cableRoom(b, p, S.sx))
-    const P0 = A0.get(p.id)
-    const ps = to1(P0.x, P0.y)
-    const badges = badgesOf(b, scale) // its cables' count badges
-    items.push({
-      id: b.id,
-      spots: OrbitBots.parkSpots({ x: P0.x, y: P0.y, r: p.size }, reach, room).map((s) => to1(s.x, s.y)),
-      parts: (x, y) => [...drawn(x, y), ...badges(x, y)],
-      reach: (x, y) => [{ c: [x, y, Math.max(ext, solid)] }],
-      v: moveOf(to1, p.id),
-      gap: PARK_PAD
-    })
-    botOut.set(b.id, { where: dock ? 'dock' : 'park', anchor: p.id, scale, P0: ps })
+  // The bots' workers by each planet: on the side they were on while that is clear, so they seldom cross it; else on its right, then ever
+  // wider turns both ways, first where there is CREW_ROOM to spare, so the next thing to pass does not move them again. A spot is a point
+  // toward the middle of their arc: ROOMY px out when it asks for that room, CLOSE when not. Their owner is their planet: crewSpots keeps them off it.
+  const [ROOMY, CLOSE] = [100, 50]
+  const crewWas = runsOn ? S.lay.crew : new Map()
+  const crewAt = (id, a, kz) => {
+    const p = S.byId.get(id)
+    const [x, y] = view(kz)(A0.get(id).x, A0.get(id).y)
+    return OrbitBots.crewSpots(S.crew.get(id), x, y, p.kind === 'sun' ? starR(kz) : p.size * S.sx * kz, crewPx(S.sx * kz), a)
   }
-  const bodies = OrbitLayout.solve({ panel, fixed: [...fixedAt(1), ...tab], items })
-  for (const [id, r] of bodies) {
-    const o = botOut.get(id)
-    o.ox = (r.x - o.P0[0]) / S.sx
-    o.oy = (r.y - o.P0[1]) / (fy * S.sy)
-    const w = A0.get(o.anchor)
-    const w1 = A1.get(o.anchor)
-    A0.set(id, { x: w.x + o.ox, y: w.y + o.oy })
-    A1.set(id, { x: w1.x + o.ox, y: w1.y + o.oy })
+  const CREW_TURNS = [0, ...Array.from({ length: 12 }, (_, i) => ((i + 1) * Math.PI) / 12).flatMap((a) => (a > 3.14 ? [a] : [a, -a]))]
+  for (const id of S.crew.keys()) {
+    const [x, y] = to1(A0.get(id).x, A0.get(id).y)
+    const toward = (d) => (a) => [x + Math.cos(a) * d, y + Math.sin(a) * d]
+    const spots = [...(crewWas.has(id) ? [toward(CLOSE)(crewWas.get(id))] : []), ...CREW_TURNS.map(toward(ROOMY))]
+    items.push({ id: 'crew:' + id, owner: id, spots, more: CREW_TURNS.map(toward(CLOSE)), parts: (sx, sy) => crewAt(id, Math.atan2(sy - y, sx - x), 1).map((m) => ({ c: [m.x, m.y, m.r + (Math.hypot(sx - x, sy - y) > (ROOMY + CLOSE) / 2 ? CREW_ROOM : 0)] })), v: moveOf(to1, id), gap: LABEL_GAP })
+  }
+  const bodies = OrbitLayout.solve({ panel, fixed: [...fixedAt(1), ...chrome], items })
+  const crew = new Map()
+  for (const id of S.crew.keys()) {
+    const r = bodies.get('crew:' + id)
+    const [x, y] = to1(A0.get(id).x, A0.get(id).y)
+    const a = Math.atan2(r.y - y, r.x - x)
+    crew.set(id, crewWas.has(id) && Math.abs(Math.sin((a - crewWas.get(id)) / 2)) < 1e-6 ? crewWas.get(id) : a) // the very same number while it stays
   }
 
   // 2. Labels, at the zoom the camera goes to, over every body above: the sun's name, then each bot's label, then the planets' names
   // (busy ones first, then the rest in sorted order). A busy planet's name always shows; an idle one's only where it fits (hover shows it).
   const to = view(zk)
-  const fixed = [...fixedAt(zk), ...tab]
-  for (const b of bots) {
-    const o = botOut.get(b.id)
-    if (o.where !== 'park' && o.where !== 'dock') continue
-    const r = bodies.get(b.id)
-    const k0 = to(A0.get(b.id).x, A0.get(b.id).y)
-    const mv = moveOf(to, b.id)
-    // on the whole sky, its parts as placed; zoomed, its disc at the zoom (the badge is on the disc's ring)
-    if (zk === 1) for (const part of r.parts) fixed.push({ ...part, v: mv, owner: b.id })
-    else fixed.push({ c: [k0[0], k0[1], (OrbitBots.solidReachOf(b.bot.kind, b.botSize * o.scale, S.sx, lookOf(b)) + 2 * BADGE_R) * zk], v: mv, owner: b.id })
-  }
+  const fixed = [...fixedAt(zk), ...chrome]
+  for (const [id, a] of crew) for (const m of crewAt(id, a, zk)) fixed.push({ c: [m.x, m.y, m.r], v: moveOf(to, id), owner: 'crew:' + id, group: id })
   // the agents' dots: no name, label or line may cover one. When a crowded sidebar has no clear spot, a plain dot gives way first (DOT_PLAIN),
   // then another label or a planet, and an amber or red one never while anything else can (DOT_URGENT).
-  const d0 = agentSpots(t0, (id) => A0.get(id))
-  const d1 = agentSpots(t1, (id) => A1.get(id))
+  const d0 = agentSpots(t0, (id) => A0.get(id), crew)
+  const d1 = agentSpots(t1, (id) => A1.get(id), crew)
   for (const b of S.bodies) {
     if (b.kind !== 'moonlet') continue
     const p = to(d0.get(b.id).x, d0.get(b.id).y)
     const q = to(d1.get(b.id).x, d1.get(b.id).y)
-    fixed.push({ c: [...p, dotReach(b.agent, b.size * S.sx * zk)], v: [q[0] - p[0], q[1] - p[1]], owner: b.id, only: 'labels', dot: true, weight: isNeed(b.agent) || isFailed(b.agent) ? DOT_URGENT : DOT_PLAIN })
+    fixed.push({ c: [...p, dotReach(b.agent, b.size * S.sx * zk)], v: [q[0] - p[0], q[1] - p[1]], owner: b.id, group: b.parent.id, only: 'labels', dot: true, weight: isNeed(b.agent) || isFailed(b.agent) ? DOT_URGENT : DOT_PLAIN })
   }
   const labels = []
   const meta = new Map()
@@ -924,7 +928,7 @@ function runPass(k, key) {
     const rows = [under, over, under + h + 4, over - h - 4, under + 2 * (h + 4), over - 2 * (h + 4)]
     return [[x, under], [x, over], [x + r + 6 + w / 2, side], [x - r - 6 - w / 2, side], ...rows.flatMap((yy, i) => (i < 2 ? [] : [[x, yy]]).concat([-w / 2, w / 2, -w, w].map((dx) => [x + dx, yy])))]
   }
-  // when a crowded sidebar leaves none of those: all the way round the body, then the same a row further out, and again
+  // when those leave no spot, or none with room to the neighbours (roomy): all the way round the body, then the same a row further out, and again
   const nameRound = (x, y, r, w, h) => [0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => {
     const a = Math.PI / 2 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (TAU / 16) // from under it, turning out both ways
     return [x + Math.cos(a) * (r + 6 + w / 2 + k * h), y + Math.sin(a) * (r + 5 + h / 2 + k * (h + 4))]
@@ -934,38 +938,29 @@ function runPass(k, key) {
     const w = g.measureText(sun.label).width
     const [x, y] = to(0, 0)
     const h = FONT_SUN + 4
-    labels.push({ ...lab, rank: 0, id: 'name:sun', spots: nameSpots(x, y, sun.size * S.sx * zk, w, h, FONT_SUN), parts: box(w, h) })
+    labels.push({ ...lab, rank: 0, id: 'name:sun', owner: 'sun', spots: nameSpots(x, y, starR(zk), w, h, FONT_SUN), parts: box(w, h) })
     meta.set('name:sun', { of: 'sun', at: [x, y], base: FONT_SUN - h / 2, label: sun.label })
   }
   for (const b of bots) {
-    const where = botOut.get(b.id).where
-    const L = botLabelOf(b, where)
-    if (!L) continue
-    g.font = (L.plain ? '500 ' : '600 ') + FONT_BOT + 'px ' + SANS
+    const txt = botLabelOf(b)
+    if (!txt) continue
+    g.font = '500 ' + FONT_BOT + 'px ' + SANS
     const ph = FONT_BOT + 9
     const [x, y] = to(A0.get(b.id).x, A0.get(b.id).y)
-    const scale = where === 'park' || where === 'dock' ? botOut.get(b.id).scale : where === 'rim' ? OrbitBots.RIM_SCALE : 1
-    const r = Math.max(b.hit0 * scale * S.sx * 1.9, solidOf(b, scale)(0, 0)[0].c[2]) * zk // clear of its hub and ring (the pass keeps it off the wings)
+    const r = Math.max(b.hit0 * OrbitBots.RIM_SCALE * S.sx * 1.9, solidOf(b)(0, 0)[0].c[2]) * zk // clear of its hub and ring (the pass keeps it off the wings)
     // under the bot, above it, slid left or right, and rows further down or up
     const below = y + r + 2 + ph / 2
     const above = y - r - 2 - ph / 2
-    // nearest first (a step sideways counts a little less than one down, as a wide pill still reads as its bot's), under before over
+    // nearest first (a step sideways counts a little less than one down, as a wide name still reads as its bot's), under before over
     const ys = [0, 1, 2, 3, 4, 5].flatMap((i) => [below + i * (ph + 4), above - i * (ph + 4)])
     const near = ([sx, sy]) => Math.hypot((sx - x) * 0.6, sy - (sy > y ? below : above)) + (sy > y ? 0 : 0.5)
-    const form = (txt) => {
-      const pw = g.measureText(txt).width + (L.plain ? 4 : 16)
-      const spots = ys.flatMap((yy) => [0, -0.4, 0.4, -0.8, 0.8, -1.2, 1.2, -1.6, 1.6].map((dx) => [x + dx * pw, yy])).sort((p, q) => near(p) - near(q))
-      return { txt, pw, spots, parts: box(pw, ph) }
-    }
-    // Past FAR_ROWS from its bot's drawing a label no longer reads as that bot's: the pass tries again with the name alone (the rail and the
-    // hover card have the rest), and one still that far gets a thin line to its bot.
-    const full = form(L.txt)
-    const short = L.txt === L.head ? null : form(L.head)
+    const pw = g.measureText(txt).width + 4
+    const spots = ys.flatMap((yy) => [0, -0.4, 0.4, -0.8, 0.8, -1.2, 1.2, -1.6, 1.6].map((dx) => [x + dx * pw, yy])).sort((p, q) => near(p) - near(q))
+    // past FAR_ROWS from its bot's drawing a label no longer reads as that bot's: it gets a thin line to its bot
     const [x1, y1] = view(1)(A0.get(b.id).x, A0.get(b.id).y)
-    const ofBot = solidOf(b, scale)(x1, y1).map(({ c }) => ({ c: [x + (c[0] - x1) * zk, y + (c[1] - y1) * zk, c[2] * zk] }))
-    const held = short && S.shortAt.has(b.id) && t0 >= S.shortAt.get(b.id) && t0 - S.shortAt.get(b.id) < SHORT_HOLD_S
-    labels.push({ ...lab, rank: 1, id: 'lab:' + b.id, spots: full.spots, parts: full.parts, v: moveOf(to, b.id), near: { of: ofBot, px: (FAR_ROWS - 0.5) * ph, from: ofBot[0].c }, short, held })
-    meta.set('lab:' + b.id, { of: b.id, at: [x, y], ph, dock: L.dock, plain: L.plain, full, short, r0: ofBot[0].c[2] })
+    const ofBot = solidOf(b)(x1, y1).map(({ c }) => ({ c: [x + (c[0] - x1) * zk, y + (c[1] - y1) * zk, c[2] * zk] }))
+    labels.push({ ...lab, rank: 1, id: 'lab:' + b.id, spots, parts: box(pw, ph), v: moveOf(to, b.id), was: wasAt(labWas.get(b.id), x, y), near: { of: ofBot, px: (FAR_ROWS - 0.5) * ph, from: ofBot[0].c } })
+    meta.set('lab:' + b.id, { of: b.id, at: [x, y], txt, pw, ph, r0: ofBot[0].c[2] })
   }
   g.font = '500 ' + FONT_PLANET + 'px ' + SANS
   const planetsByPrio = S.bodies.filter((b) => b.kind === 'planet').sort((p, q) => (q.idle ? 0 : 1) - (p.idle ? 0 : 1) || p.rank - q.rank)
@@ -976,7 +971,7 @@ function runPass(k, key) {
     const [x, y] = to(A0.get(b.id).x, A0.get(b.id).y)
     const r = b.size * S.sx * zk
     const mid = FONT_PLANET - h / 2 // from the box's middle down to the baseline
-    labels.push({ ...lab, rank: b.idle ? 3 : 2, id: 'name:' + b.id, spots: nameSpots(x, y, r, w, h, FONT_PLANET), ...(b.idle ? {} : { more: nameRound(x, y, r, w, h) }), near: { of: [{ c: [x, y, r] }], px: (FAR_ROWS - 0.5) * h, from: [x, y, r] }, parts: box(w, h), v: moveOf(to, b.id), optional: b.idle && b.id !== S.hoverId })
+    labels.push({ ...lab, rank: b.idle ? 3 : 2, id: 'name:' + b.id, spots: nameSpots(x, y, r, w, h, FONT_PLANET), more: nameRound(x, y, r, w, h), roomy: { of: b.id, px: NAME_ROOM, good: NAME_GOOD }, was: nameWas.has(b.id) && nameWas.get(b.id).shown ? wasAt(nameWas.get(b.id), x, y) : undefined, left: nameWas.has(b.id) && t0 - nameWas.get(b.id).since < NAME_BACK_S ? wasAt(nameWas.get(b.id).from, x, y) : undefined, near: { of: [{ c: [x, y, r] }], px: (FAR_ROWS - 0.5) * h, from: [x, y, r] }, parts: box(w, h), v: moveOf(to, b.id), optional: b.idle && b.id !== S.hoverId })
     meta.set('name:' + b.id, { of: b.id, at: [x, y], base: mid, label })
   }
   // a finished list's star, last and only where there is room: up and to the right of its planet, else round it, on no label, dot or body
@@ -984,18 +979,18 @@ function runPass(k, key) {
     const b = S.byId.get(st.planet)
     if (!b || b.hidden || !A0.has(b.id) && b !== sun) continue
     const [x, y] = b === sun ? to(0, 0) : to(A0.get(b.id).x, A0.get(b.id).y)
-    const r = b.size * S.sx * zk
+    const r = b === sun ? starR(zk) : b.size * S.sx * zk
     const was = starWas.get(st.planet)
     const spots = [...(was ? [[x + was[0], y + was[1]]] : []), [x + r * 0.95 + 4, y - r * 1.05 - 4]]
     for (const out of [8, 16, 26]) for (let i = 0; i < 16; i++) {
       const a = -Math.PI / 4 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (TAU / 16) // from the same corner, turning out both ways
       spots.push([x + Math.cos(a) * (r + out), y + Math.sin(a) * (r + out)])
     }
-    labels.push({ ...lab, gap: 1, rank: 4, id: 'star:' + st.planet, spots, parts: (sx, sy) => [{ c: [sx, sy, STAR_R] }], v: b === sun ? [0, 0] : moveOf(to, b.id), optional: true })
+    labels.push({ ...lab, gap: 1, rank: 4, last: true, id: 'star:' + st.planet, spots, parts: (sx, sy) => [{ c: [sx, sy, STAR_R] }], v: b === sun ? [0, 0] : moveOf(to, b.id), optional: true })
     meta.set('star:' + st.planet, { of: st.planet, at: [x, y] })
   }
   const placed = OrbitLayout.solve({ panel: lab.panel, fixed, items: labels })
-  // each label as an offset from what it labels: the box's middle for a bot's pill, the text's baseline for a name
+  // each label as an offset from what it labels: the box's middle for a bot's, the text's baseline for a name
   const labs = new Map()
   const names = new Map()
   const stars = new Map()
@@ -1005,21 +1000,21 @@ function runPass(k, key) {
       if (r.shown) stars.set(m.of, [r.x - m.at[0], r.y - m.at[1]])
       continue
     }
-    if (id.startsWith('lab:')) {
-      const f = r.short ? m.short : m.full
-      if (r.needed) S.shortAt.set(m.of, t0)
-      labs.set(m.of, { txt: f.txt, dock: m.dock, plain: m.plain, pw: f.pw, ph: m.ph, ox: r.x - m.at[0], oy: r.y - m.at[1], lead: r.far ? m.r0 : 0 })
+    if (id.startsWith('lab:')) labs.set(m.of, { txt: m.txt, pw: m.pw, ph: m.ph, ox: r.x - m.at[0], oy: r.y - m.at[1], lead: r.far ? m.r0 : 0 })
+    else {
+      const q = nameWas.get(m.of)
+      const same = q && q.shown === r.shown && Math.hypot(q.ox - (r.x - m.at[0]), q.mid - (r.y - m.at[1])) < NAME_HOP
+      names.set(m.of, { since: same ? q.since : q ? t0 : -Infinity, from: same ? q.from : q && { ox: q.ox, oy: q.oy, mid: q.mid }, label: m.label, shown: r.shown, lead: r.far, pw: r.shown ? r.parts[0].b[2] - r.parts[0].b[0] : 0, ph: r.shown ? r.parts[0].b[3] - r.parts[0].b[1] : 0, mid: r.y - m.at[1], ox: r.x - m.at[0], oy: r.y + m.base - m.at[1] })
     }
-    else names.set(m.of, { label: m.label, shown: r.shown, lead: r.far, pw: r.shown ? r.parts[0].b[2] - r.parts[0].b[0] : 0, ph: r.shown ? r.parts[0].b[3] - r.parts[0].b[1] : 0, mid: r.y - m.at[1], ox: r.x - m.at[0], oy: r.y + m.base - m.at[1] })
   }
   // misses: what found no spot that fits (it took the one that lands least, or an idle name is not shown); tests and dev checks read it
   const misses = [...bodies, ...placed].filter(([, r]) => !r.clear).map(([id, r]) => id + (r.shown ? '' : ' (hidden)'))
-  return { key, k, t0, A0, A1, bots: botOut, labs, names, stars, misses }
+  return { key, k, t0, A0, A1, labs, names, stars, crew, misses }
 }
 
 // Every body's place for this clock: the pass's last run for this step (runPass), moved along by the clock. The sun stays the fixed
-// center (D17). dt: seconds since the last frame, for a bot's glide between places (0 on a snapshot; reduced motion jumps).
-function place(dt) {
+// center (D17). A bot turns with its seat.
+function place() {
   const k = S.reduced ? 0 : Math.floor(S.t / STEP_S)
   const key = passKey(k)
   if (!S.lay || S.lay.key !== key) S.lay = runPass(k, key)
@@ -1031,49 +1026,14 @@ function place(dt) {
     return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }
   }
   for (const b of S.bodies) if (b.kind === 'planet') Object.assign(b, lerp(b.id))
-  let n = 0
-  const nAround = S.bodies.filter((b) => b.kind === 'bot' && L.bots.get(b.id).where === 'around').length
   for (const b of S.bodies) {
     if (b.kind !== 'bot') continue
-    const o = L.bots.get(b.id)
-    if (o.where === 'rim') {
-      const ang = b.phase0 + (S.reduced ? 0 : (TAU * S.t) / b.T)
-      setBot(b, 'rim', { x: Math.cos(ang) * b.orbitR, y: Math.sin(ang) * b.orbitR }, OrbitBots.RIM_SCALE, dt)
-    } else if (o.where === 'around') setBot(b, 'around:' + n++ + '/' + nAround, lerp(b.id), 1, dt)
-    else {
-      const p = S.byId.get(o.anchor)
-      setBot(b, o.where + ':' + p.id, { x: p.x + o.ox, y: p.y + o.oy }, o.scale, dt)
-    }
+    const ang = b.phase0 + (S.reduced ? 0 : (TAU * S.t) / b.T)
+    b.x = Math.cos(ang) * b.orbitR
+    b.y = Math.sin(ang) * b.orbitR
+    b.size = b.hit0 * b.scale
   }
-  for (const [id, p] of agentSpots(S.t, (k) => S.byId.get(k))) Object.assign(S.byId.get(id), p)
-}
-// The world room a parked bot leaves past its hit radius so that, on screen, its cable's badge (on its busy ring, where the cable leaves
-// it, as in the design mock) clears the planet by CABLE_PAD px of bare cable (enough to read as a cable), in any direction at the view angle (the screen scale is
-// least straight up or down). Never less than the room it left before (an astronaut's height), so the sidebar keeps its spacing.
-const CABLE_PAD = 6 // px; CABLE_PAD_BIG with the rail docked, where there is room for a cable that reads from across the room
-const CABLE_PAD_BIG = 22
-function ringPx(b, u) {
-  return (OrbitBots.keepOf(b.bot.kind, b.botSize * (b.scale || 1), u) / 1.2) * u // its busy ring's radius on screen (keepOf less its margin)
-}
-function cableRoom(b, p, u) {
-  const m = Math.min(S.sx, S.sy * OrbitTilt.project(0, 1, S.tilt).y) * (S.cam.k || 1)
-  const scale = OrbitBots.PARK_SCALE
-  const ring = (OrbitBots.keepOf(b.bot.kind, b.botSize * scale, u) / 1.2) * u
-  const need = (p.size * u + ring + BADGE_R + (S.docked ? CABLE_PAD_BIG : CABLE_PAD)) / m
-  return Math.max(OrbitBots.ASTRO_OUT + (ASTRO_PX * 1.2) / u, need - p.size - b.hit0 * scale)
-}
-// A bot's place this frame: it glides toward target (bots.js glide), and its drawn size eases to scale (1; PARK_SCALE parked; RIM_SCALE
-// in its rim seat, whatever its state).
-function setBot(b, key, target, scale, dt) {
-  const g = OrbitBots.glide(S.glide.get(b.id) || null, key, target, dt, S.reduced)
-  S.glide.set(b.id, g)
-  b.x = g.x
-  b.y = g.y
-  const prev = S.glideScale.get(b.id)
-  b.scale = prev == null || S.reduced ? scale : prev + (scale - prev) * (1 - Math.exp(-(dt || 0) * 2.5))
-  S.glideScale.set(b.id, b.scale)
-  b.size = b.hit0 * b.scale
-  b.where = key.split(':')[0]
+  for (const [id, p] of agentSpots(S.t, (k) => S.byId.get(k), L.crew)) Object.assign(S.byId.get(id), p)
 }
 
 function opacityOf(b, now) {
@@ -1098,29 +1058,50 @@ function inSystem(b, root) {
 // A frame is asked of requestAnimationFrame, which a hidden page never runs: Orca's headless `plugin shot` captures the panel in a hidden
 // window, so the DOM header filled in but the canvas stayed empty sky (with apply's first resize(), which the ResizeObserver never gave). If no frame has run WAKE_MS after a kick, a timer draws one
 // (timers still run, throttled, in a hidden page). A visible panel's frame always comes first, so the timer then does nothing.
+// calm: nobody is waiting for it (a snapshot), so a slow sky that is due within 1 / SLOW_FPS anyway keeps its pace.
 const WAKE_MS = 200
-function kick() {
+function kick(calm) {
   const asked = performance.now()
-  if (!S.raf) {
+  if (S.nap && !calm) {
+    endNap()
+    S.raf = requestAnimationFrame(frame)
+  } else if (!S.raf && !S.nap) {
     S.last = 0
     S.raf = requestAnimationFrame(frame)
   }
+  if (!calm) S.due = 0
   setTimeout(() => {
     if (S.ranAt >= asked) return
     if (S.raf) cancelAnimationFrame(S.raf)
     S.raf = 0
+    S.due = 0
     S.lastDraw = 0 // past the frame cap: this frame must draw
     frame(performance.now())
   }, WAKE_MS)
 }
 
+function endNap() {
+  clearTimeout(S.nap)
+  S.nap = 0
+}
+/** Asks for the next slow drawing. A timer sleeps until just before it is due, so the page does not wake for the refreshes between. */
+const NAP_EARLY = 12 // ms: less than one refresh at 60 Hz
+function napOn(ts) {
+  S.due = ts + 1000 / SLOW_FPS
+  S.nap = setTimeout(() => {
+    S.nap = 0
+    S.raf = requestAnimationFrame(frame)
+  }, S.due - NAP_EARLY - performance.now())
+}
+
 function frame(ts) {
   S.raf = 0
+  endNap()
   if (!S.snap || !S.w) return // nothing laid out yet
   const target = camTarget()
   const moving = Math.abs(target.k - S.cam.k) > 0.001 || Math.abs(target.x - S.cam.x) > 0.01 || Math.abs(target.y - S.cam.y) > 0.01
-  // Full motion draws at the mockup's 30 fps budget; a still frame draws only while something changed.
-  if (!S.reduced && S.lastDraw && ts - S.lastDraw < 1000 / FPS - 3) {
+  // Full motion draws at FPS while something quick moves, else at SLOW_FPS; a still frame draws only while something changed.
+  if (!S.reduced && S.lastDraw && (ts - S.lastDraw < 1000 / FPS - 3 || ts < S.due - 3)) {
     S.raf = requestAnimationFrame(frame)
     return
   }
@@ -1129,11 +1110,15 @@ function frame(ts) {
   S.lastDraw = ts
   S.ranAt = performance.now() // a frame that draws (one held back by the frame cap does not count for kick's wake timer)
   S.dt = dt
+  S.due = 0
+  S.quick = S.fast
+  if (moving) S.quick = true
   const t0 = performance.now()
   S.perf.ballT = 0
   const frozen = S.hoverId || S.pinnedId
   if (!S.reduced && !frozen && S.clock == null) S.t += dt
-  place(dt)
+  place()
+  lightUp(dt)
 
   const c = S.cam
   const a = S.reduced ? 1 : 1 - Math.exp(-dt * 5)
@@ -1148,11 +1133,46 @@ function frame(ts) {
 
   if (S.reduced) {
     if (moving) S.raf = requestAnimationFrame(frame)
-  } else {
+  } else if (S.quick) {
     S.raf = requestAnimationFrame(frame)
-  }
-  if (S.hoverId || S.pinnedId) placeCard()
+  } else napOn(ts)
+  if (S.hoverId || S.pinnedId || S.starFocus) placeCard()
 }
+
+// Whose workers are these: hovering or pinning a bot with workers out lights it, the planets they work on (with their diamonds) and their
+// rail rows; the rest of the sky dims as a zoom dims it (DIM), what waits on you no lower than DIM_NEED, the star not at all. A bot with
+// none out has nothing to point at, so nothing dims. It eases, or jumps under reduced motion (and for a held hover: a screenshot has one frame).
+const DIM = 0.25
+const DIM_NEED = 0.5
+const LIT_RATE = 10 // per second
+function spotBot() {
+  const b = S.byId.get(S.pinnedId || S.hoverId)
+  return b && b.kind === 'bot' && S.seats.get(b.id).marks.length ? b : null
+}
+const litPlanets = (bot) => (Array.isArray(bot.bot.astronauts) ? bot.bot.astronauts : []).filter(S.markOf).map((w) => w.planet)
+function lightUp(dt) {
+  const bot = spotBot()
+  const on = bot && new Set([bot.id, ...litPlanets(bot)])
+  const k = S.reduced || S.hold ? 1 : 1 - Math.exp(-dt * LIT_RATE)
+  const was = S.lit
+  S.lit = new Map()
+  const ease = (id, to) => {
+    const v = was.has(id) ? was.get(id) + (to - was.get(id)) * k : to
+    if (Math.abs(to - v) > 0.01) S.quick = true
+    S.lit.set(id, v)
+  }
+  for (const b of S.bodies) {
+    const mine = !on || on.has(b.kind === 'bot' ? b.id : rootOf(b).id)
+    const waits = b.kind === 'bot' ? NEED.bot(b.bot) : b.kind === 'moonlet' && isNeed(b.agent)
+    ease(b.id, mine || b.kind === 'sun' ? 1 : waits ? DIM_NEED : DIM)
+    if (b.kind === 'planet' || b.kind === 'sun') ease('crew:' + b.id, mine ? 1 : DIM)
+  }
+  if (S.litBot !== (bot ? bot.bot.id : null)) lightRail()
+}
+// How strongly a body is drawn: a zoom dims what is outside its system, a hovered bot what is not its own.
+const zoomDim = (b) => (S.zoomId && S.byId.has(S.zoomId) && !inSystem(b, S.byId.get(S.zoomId)) ? DIM : 1)
+const dimOf = (b) => zoomDim(b) * (S.lit.has(b.id) ? S.lit.get(b.id) : 1)
+const crewDim = (p, kind) => zoomDim(p) * Math.max(kind === 'need' ? DIM_NEED : 0, S.lit.has('crew:' + p.id) ? S.lit.get('crew:' + p.id) : 1)
 
 function camTarget() {
   const z = S.zoomId && S.byId.get(S.zoomId)
@@ -1196,18 +1216,21 @@ function render(t) {
     if (S.scenery) {
       OrbitScenery.twinkle({ g, make: makeCanvas, dpr: S.dpr, stars: back.twinkle, dx: -30 + drift(t, 14, 150, 1), dy: -30 + drift(t, 9, 170, 0), t, still: S.reduced })
       const m = S.reduced ? null : OrbitScenery.meteorAt(S.clock != null ? S.clock : t, W, H, hash) // a held clock (screenshots) holds it too
-      if (m) OrbitScenery.meteor(g, m)
+      if (m) {
+        S.quick = true
+        OrbitScenery.meteor(g, m)
+      }
     }
   }
   const pulse = still ? 0.6 : 0.5 + 0.5 * Math.sin((TAU * t) / 5)
   const breathe = still ? 0 : Math.sin((TAU * t) / 10)
-  const dimmed = (b) => (z && !inSystem(b, z) ? 0.25 : 1)
+  const dimmed = dimOf
 
   const sun = S.byId.get('sun')
   const sx0 = scrX(sun.x)
   const sy0 = scrY(sun.y)
 
-  // faint orbits, then the bezel: a bare decorative ring with small degree ticks (nothing sits on it)
+  // faint orbits
   g.lineWidth = 1
   for (const r of S.rings) {
     if (r.kind === 'ring') {
@@ -1216,42 +1239,25 @@ function render(t) {
       g.strokeStyle = rgba(COL.line, (hot ? SKY.ring.treeHot : SKY.ring.tree) * opacityOf(r, now) * dimmed(r.parent))
       g.lineWidth = hot ? 1.2 : 1
     } else {
-      g.strokeStyle = rgba(COL.line, r.parent === sun ? (r.idle ? SKY.ring.idle : SKY.ring.busy) : SKY.ring.sub)
+      g.strokeStyle = rgba(COL.line, SKY.ring.orbit)
       g.lineWidth = 1
     }
-    ell(scrX(r.parent.x), scrY(r.parent.y), r.r * sxOf(), ryOf(r.r))
+    ell(scrX(r.parent.x), scrY(r.parent.y), r.r * sxOf(), ringRy(r))
     g.stroke()
   }
   if (S.scenery) {
     // an asteroid belt between two planet orbits, and a soft trail behind each busy planet, both on the plane
-    const bt = OrbitScenery.beltOf(S.bodies.filter((b) => b.kind === 'planet').map((b) => b.orbitR))
-    if (bt) OrbitScenery.belt({ g, make: makeCanvas, dpr: S.dpr, cx: sx0, cy: sy0, R: bt.r * sxOf(), W: bt.w * sxOf(), flat: ryOf(1) / sxOf(), t: S.t, still: S.reduced, alpha: z ? 0.35 : 1 })
+    const onOrbit = S.bodies.filter((b) => b.kind === 'planet')
+    const bt = OrbitScenery.beltOf(onOrbit.map((b) => b.orbitR))
+    const by = OrbitScenery.beltOf(onOrbit.map((b) => b.orbitRy)) // an orbit has a height of its own
+    const flat = bt && by ? ryOf(by.r) / (bt.r * sxOf()) : Infinity
+    if (flat <= BELT_TALL) OrbitScenery.belt({ g, make: makeCanvas, dpr: S.dpr, cx: sx0, cy: sy0, R: bt.r * sxOf(), W: Math.min(BELT_W, bt.w) * sxOf(), flat, t: S.t, still: S.reduced, alpha: z ? 0.35 : 1 })
     for (const b of S.bodies) {
       if (b.kind !== 'planet' || b.idle) continue
-      const ang = b.phase0 + (S.reduced ? 0 : (TAU * S.t) / b.T)
-      OrbitScenery.trail({ g, cx: sx0, cy: sy0, rx: b.orbitR * sxOf(), ry: ryOf(b.orbitR), ang, col: b.color, alpha: dimmed(b) })
+      OrbitScenery.trail({ g, make: makeCanvas, dpr: S.dpr, cx: sx0, cy: sy0, rx: b.orbitR * sxOf(), ry: ryOf(b.orbitRy), ang: planetAngle(b, S.t), col: b.color, alpha: dimmed(b) })
     }
   }
   g.lineWidth = 1
-  {
-    const rx = REACH * sxOf()
-    const ry = ryOf(REACH)
-    g.strokeStyle = rgba(COL.bezel, SKY.bezel.line)
-    g.lineWidth = 0.8
-    ell(sx0, sy0, rx, ry)
-    g.stroke()
-    for (let d = 0; d < 360; d += 5) {
-      const an = (d * Math.PI) / 180
-      const big = d % 30 === 0
-      const k = 1 - (big ? 6 : 3) / Math.max(rx, 1)
-      g.strokeStyle = rgba(COL.bezel, big ? SKY.bezel.big : SKY.bezel.small)
-      g.lineWidth = 0.6
-      g.beginPath()
-      g.moveTo(sx0 + Math.cos(an) * rx * k, sy0 + Math.sin(an) * ry * (1 - (big ? 6 : 3) / Math.max(ry, 1)))
-      g.lineTo(sx0 + Math.cos(an) * rx, sy0 + Math.sin(an) * ry)
-      g.stroke()
-    }
-  }
 
   // Draw order. Top-down: the sun, the links, then planets, agents and bots, each planet's name with it. At a view angle the plane
   // has a near and a far side: the links, then every body (the sun too) from far to near, then every name over all of them.
@@ -1268,14 +1274,12 @@ function render(t) {
 
   // Labels: where the layout pass put them (runPass), each at its offset from what it labels this frame.
   const botLabs = new Map()
-  S.botLabs = botLabs // where they went this frame (tests read it): x the pill's middle, y its text's baseline
-  const cableAt = cableSpots()
-  const dockAt = dockSpots()
+  S.botLabs = botLabs // where they went this frame (tests read it): x the name's middle, y its text's baseline
   for (const [id, L] of S.lay.labs) {
     const b = S.byId.get(id)
     const x = scrX(b.x) + L.ox
     const y = scrY(b.y) + L.oy - L.ph / 2 + FONT_BOT + 2
-    botLabs.set(id, { txt: L.txt, x, y, pw: L.pw, ph: L.ph, col: L.dock ? COL.home : OrbitBots.BEAM.working, al: dimmed(b), dock: L.dock, plain: L.plain, lead: L.lead, bx: scrX(b.x), by: scrY(b.y) })
+    botLabs.set(id, { txt: L.txt, x, y, pw: L.pw, ph: L.ph, col: COL.lead, al: dimmed(b), lead: L.lead, bx: scrX(b.x), by: scrY(b.y) })
   }
   // Planet names: a busy planet's name always shows; an idle one's where the pass found it room
   for (const b of S.bodies) {
@@ -1287,6 +1291,7 @@ function render(t) {
     // it fades in; a name the pass hid goes at once (fading out where it was, it would sit on what took its room)
     const dk = still ? 1 : 1 - Math.exp(-S.dt * 2.5)
     b.labA = !N.shown ? 0 : b.labA == null ? 1 : b.labA + (1 - b.labA) * dk
+    if (N.shown && b.labA < 0.98) S.quick = true
   }
   // planets: atmosphere, then the lit ball turned toward the sun (the name is drawName)
   const drawPlanet = (b) => {
@@ -1441,108 +1446,29 @@ function render(t) {
   const drawBotBody = (b) => {
     const x = scrX(b.x)
     const y = scrY(b.y)
-    OrbitBots.drawBot(g, { x, y, u: sxOf() * (b.scale || 1), kind: b.bot.kind, state: b.bot.state, need: NEED.bot(b.bot), chats: b.bot.chats, alpha: dimmed(b), pulse, t: S.t, still, light: Math.atan2(sy0 - y, sx0 - x), make: makeCanvas, dpr: S.dpr })
-    drawSubs(x, y, Math.max(10, rpx(b.size) * 1.25), OrbitBots.moonSubs(b.bot), dimmed(b), (hash(b.id) % 100) / 16) // its workers are astronauts, not moons
+    const d = OrbitBots.drawBot(g, { seat: S.seats.get(b.id), x, y, u: sxOf() * b.scale, kind: b.bot.kind, state: b.bot.state, need: NEED.bot(b.bot), chats: b.bot.chats, alpha: dimmed(b), pulse, t: S.t, still, light: Math.atan2(sy0 - y, sx0 - x), make: makeCanvas, dpr: S.dpr })
+    S.marksAt.push(...d.marks.map((m) => ({ where: b.id, ...m })))
+    drawSubs(x, y, Math.max(10, rpx(b.size) * 1.25), OrbitBots.moonsIn(b.bot), dimmed(b), (hash(b.id) % 100) / 16) // its workers are diamonds, not moons
   }
-  // A busy bot's cable (concept 3): one lilac line from its hull to its planet's edge, with a badge on it that says how many workers it
-  // has out (rail.js cables). The rail names them. Drawn after the bodies' planets and before the bots, so the bot sits on its end.
-  const drawCables = () => {
-    for (const c of cableAt) {
-      const al = dimmed(c.o)
-      g.strokeStyle = rgba(COL.lilac, (c.slack ? SKY.cable.slack : 0.8) * al)
-      g.lineWidth = Math.max(2, 1.6 * u)
-      g.beginPath()
-      g.moveTo(c.hx, c.hy)
-      if (c.slack) {
-        g.save()
-        g.setLineDash([6 * u + 2, 5 * u + 2])
-        g.quadraticCurveTo(c.cx, c.cy, c.px, c.py)
-        g.stroke()
-        g.restore()
-        continue
-      }
-      g.lineTo(c.px, c.py)
-      g.stroke()
-    }
-  }
-  // Orbit 1.2 (concept 2): each docked bot sits on a short pale arc round its home planet (an arc of the circle it docks on), and a dotted
-  // lane runs from it to each other bound project the sky draws, with a small dot where it lands. Drawn with the cables.
-  const drawDocks = () => {
-    for (const d of dockAt) {
-      const al = dimmed(d.o)
-      g.strokeStyle = rgba(COL.home, SKY.home.arc * al)
-      g.lineWidth = 1.8
-      g.beginPath()
-      g.arc(d.px, d.py, d.r, d.a - DOCK_ARC, d.a + DOCK_ARC)
-      g.stroke()
-      for (const l of d.lanes) {
-        g.save()
-        g.setLineDash([2 * u + 1, 5 * u + 2])
-        g.lineCap = 'round'
-        g.strokeStyle = rgba(COL.home, SKY.home.lane * al)
-        g.lineWidth = 1.6 * u + 0.3
-        g.beginPath()
-        g.moveTo(d.x, d.y)
-        g.lineTo(l.x, l.y)
-        g.stroke()
-        g.restore()
-        g.fillStyle = rgba(COL.home, SKY.home.land * al)
-        g.beginPath()
-        g.arc(l.x, l.y, 2.4 * u + 0.6, 0, TAU)
-        g.fill()
+  // the bots' workers by each planet, over every body and under every label
+  S.marksAt = [] // every diamond this frame drew, at a bot or a planet (tests read it)
+  const drawCrew = () => {
+    for (const [id, a] of S.lay.crew) {
+      const p = S.byId.get(id)
+      for (const m of OrbitBots.crewSpots(S.crew.get(id), scrX(p.x), scrY(p.y), p.kind === 'sun' ? sr : rpx(p.size), crewPx(sxOf()), a)) {
+        OrbitBots.drawMark(g, m.x, m.y, m, crewDim(p, m.kind))
+        S.marksAt.push({ where: id, ...m })
       }
     }
   }
-  // the count badges go over the bots (a station's wheel would cover one on its ring) and under every label
-  const drawBadges = () => {
-    for (const c of cableAt) {
-      const al = dimmed(c.o)
-      g.fillStyle = rgba(COL.badge, SKY.badgeA * al)
-      g.strokeStyle = rgba(COL.cyan, 0.9 * al)
-      g.lineWidth = 1.5
-      g.beginPath()
-      g.arc(c.bx, c.by, BADGE_R, 0, TAU)
-      g.fill()
-      g.stroke()
-      g.font = '600 ' + FONT_BADGE + 'px ' + SANS
-      g.textAlign = 'center'
-      g.textBaseline = 'middle'
-      g.fillStyle = rgba(COL.badgeInk, al)
-      g.fillText(String(c.n), c.bx, c.by + 0.5)
-      g.textBaseline = 'alphabetic'
-      if (c.dot) amberDot(c.bx + BADGE_R * 0.74, c.by - BADGE_R * 0.74, al)
-    }
-    // a docked bot has no cable (its workers are at home): a stuck one there puts the amber dot on the dock, by the bot
-    for (const d of dockAt) if (d.stuck) amberDot(d.x + d.ring * 0.7, d.y + d.ring * 0.7, dimmed(d.o))
-  }
-  // A working bot carries a label under it: name, state and how long ("Scout · working 4m"); one with workers out, how many. Drawn over
-  // every body, so nothing hides it, at any view angle. Idle, paused and needs-you bots have none (the card names them; the amber ring,
-  // the edge tab and the drawer say one waits). Placed by botLabs above.
+  // A bot at work carries its name, over every body, so nothing hides it, at any view angle. Placed by botLabs above.
   const drawBotLabel = (b) => {
     const L = botLabs.get(b.id)
     if (!L) return
-    if (L.plain) {
-      // a docked bot at rest: its name, no pill (concept 2)
-      g.font = '500 ' + FONT_BOT + 'px ' + SANS
-      g.textAlign = 'center'
-      g.textBaseline = 'alphabetic'
-      if (SKY.halo) return skyText(L.txt, L.x, L.y + 1, COL.fg1, SKY.homeName * L.al)
-      g.fillStyle = rgba(COL.home, SKY.homeName * L.al)
-      g.fillText(L.txt, L.x, L.y + 1)
-      return
-    }
-    g.font = '600 ' + FONT_BOT + 'px ' + SANS
-    g.fillStyle = rgba(COL.pill, SKY.pill.a * L.al)
-    g.strokeStyle = rgba(L.col, (L.dock ? SKY.pill.home : SKY.pill.line) * L.al)
-    g.lineWidth = SKY.pill.w
-    g.beginPath()
-    g.roundRect(L.x - L.pw / 2, L.y - FONT_BOT - 2, L.pw, L.ph, L.ph / 2)
-    g.fill()
-    g.stroke()
+    g.font = '500 ' + FONT_BOT + 'px ' + SANS
     g.textAlign = 'center'
     g.textBaseline = 'alphabetic'
-    g.fillStyle = rgba(COL.pillInk, L.al)
-    g.fillText(L.txt, L.x, L.y + 1)
+    skyText(L.txt, L.x, L.y + 1, COL.fg1, SKY.botName * L.al, 0.55 * L.al)
   }
   // a label that had to sit away from its bot, or a name from its planet: a thin line from the body's edge to the nearest point of it, so
   // it is not read as a neighbour's; under every label
@@ -1550,7 +1476,7 @@ function render(t) {
     if (L.lead) {
       const top = L.y - FONT_BOT - 2
       const [x0, y0, x1, y1] = OrbitLayout.lead([L.bx, L.by, L.lead], [L.x - L.pw / 2, top, L.x + L.pw / 2, top + L.ph])
-      g.strokeStyle = rgba(L.plain ? COL.home : L.col, SKY.lead * L.al)
+      g.strokeStyle = rgba(L.col, SKY.lead * L.al)
       g.lineWidth = 1
       g.beginPath()
       g.moveTo(x0, y0)
@@ -1572,11 +1498,50 @@ function render(t) {
     }
   }
 
-  // sun: bloom, core and a long soft flare; amber when the sun's own agent needs you
-  const sr = rpx(sun.size)
-  const sa = dimmed(sun)
+  // The middle: the star, or the sun when one is set. Something waits: a ball of fire (fire.js) in its own light, with longer flames and
+  // more light when one is old; the ball again with the count over every line that crosses the middle (drawCount). A zoomed sky does not
+  // dim it then: it still says so. Nothing waits: the white-hot star in its wide light, or the sun with its bloom, core and long soft flare.
+  const sr = starR()
+  const waits = S.star.n > 0
+  const fireState = !waits ? 'calm' : S.star.old ? 'old' : 'burn'
+  const sa = waits ? 1 : dimmed(sun)
+  const lightOut = (col, a, k) => {
+    const lit = g.createRadialGradient(sx0, sy0, sr, sx0, sy0, sr * k)
+    lit.addColorStop(0, rgba(col, a))
+    lit.addColorStop(1, rgba(col, 0))
+    g.fillStyle = lit
+    g.fillRect(sx0 - sr * k, sy0 - sr * k, sr * 2 * k, sr * 2 * k)
+  }
+  const drawCount = () => {
+    if (!waits) return
+    g.drawImage(starFire(fireState).ball, sx0 - sr, sy0 - sr, sr * 2, sr * 2)
+    const txt = String(S.star.n)
+    g.font = '700 ' + Math.min(sr * 0.8, (sr * 2.3) / txt.length) + 'px ' + SANS // two digits fit at full size; three are smaller
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.lineJoin = 'round'
+    g.lineWidth = sr * 0.14
+    g.strokeStyle = STAR_EDGE
+    g.strokeText(txt, sx0, sy0 + sr * 0.03)
+    g.fillStyle = rgba(COL.starInk, 1)
+    g.fillText(txt, sx0, sy0 + sr * 0.03)
+    g.textBaseline = 'alphabetic'
+  }
+  const drawStar = () => {
+    const fire = starFire(fireState)
+    const R = sr * fire.reach
+    lightOut(SKY.wait[fireState], SKY.wait[fireState][3] * sa, STAR.light[fireState])
+    g.globalAlpha = sa
+    g.drawImage(fire.all, sx0 - R, sy0 - R, R * 2, R * 2)
+    g.globalAlpha = 1
+  }
   const drawSun = () => {
-    if (sun.hidden) return
+    if (waits) {
+      drawStar()
+      if (sun.agent) drawSubs(sx0, sy0, sr * 1.35 + 6, sun.agent.subs, sa, 0)
+      return
+    }
+    if (sun.hidden) return drawStar()
     if (SKY.ink) return drawDaySun()
     g.globalCompositeOperation = 'lighter'
     putGlow(glow(Math.round(sr * 13), COL.cyan, 0.34), sx0, sy0, 1 + 0.05 * breathe, 0.9 * sa)
@@ -1592,11 +1557,10 @@ function render(t) {
     g.globalAlpha = sa
     g.drawImage(core, sx0 - sr, sy0 - sr, sr * 2, sr * 2)
     g.globalAlpha = 1
-    if (isNeed(sun.agent)) amber(sx0, sy0 - sr * 0.4, u * 1.2, t, pulse, still)
     if (sun.agent) drawSubs(sx0, sy0, sr * 1.35 + 6, sun.agent.subs, sa, 0)
   }
 
-  // by day the sun is a white disc with a thin edge in its own bright haze; when its agent needs you it wears the steady amber ring
+  // by day the sun is a white disc with a thin edge in its own bright haze
   const drawDaySun = () => {
     const R = sr * 4.2
     const haze = g.createRadialGradient(sx0, sy0, sr * 0.9, sx0, sy0, R)
@@ -1612,7 +1576,6 @@ function render(t) {
     g.beginPath()
     g.arc(sx0, sy0, sr, 0, TAU)
     g.stroke()
-    if (isNeed(sun.agent)) steadyRing(sx0, sy0, sr + 6, sa)
     if (sun.agent) drawSubs(sx0, sy0, sr * 1.35 + 6, sun.agent.subs, sa, 0)
   }
 
@@ -1620,22 +1583,17 @@ function render(t) {
     drawSun()
     drawLinks()
     bodies.filter((b) => b.kind === 'planet').forEach(drawBody)
-    drawDocks()
-    drawCables()
     for (const kind of ['moonlet', 'bot']) bodies.filter((b) => b.kind === kind).forEach(drawBody)
-    drawBadges()
   } else {
     drawLinks()
-    // the cables lie on the plane under every body (a nearer planet covers one, as it covers an orbit), then the bodies far to near; a
-    // stable sort keeps the kind order (planet, agent, bot) among bodies at one depth
-    drawDocks()
-    drawCables()
+    // the bodies far to near; a stable sort keeps the kind order (planet, agent, bot) among bodies at one depth
     const order = { sun: 0, planet: 1, moonlet: 2, bot: 3 }
     const list = S.bodies.filter((b) => b.kind in order).sort((p, q) => order[p.kind] - order[q.kind])
     list.map((b) => [b, depthOf(b)]).sort((p, q) => p[1] - q[1]).forEach(([b]) => drawBody(b))
-    drawBadges()
     bodies.filter((b) => b.kind === 'planet').forEach(drawName)
   }
+  drawCount()
+  drawCrew()
   botLabs.forEach(drawLead)
   for (const b of bodies) {
     const N = b.kind === 'planet' && b.labA > 0.02 && S.lay.names.get(b.id)
@@ -1653,8 +1611,8 @@ function render(t) {
     const N = S.lay.names.get('sun')
     const sunX = sx0 + N.ox
     const sunY = sy0 + N.oy // its baseline
-    if (S.scenery && !SKY.ink) {
-      // the corona reaches under the name: a soft dark backing keeps it readable (the plain sky never needed one)
+    if ((S.scenery || waits) && !SKY.ink) {
+      // the corona, or the star's flames and light, reach under the name: a soft dark backing keeps it readable (the plain sky never needed one)
       const sh = glow(40, [3, 5, 12], 1)
       g.save()
       g.translate(sunX, sunY - FONT_SUN + FONT_SUN * 0.62)
@@ -1673,100 +1631,106 @@ function render(t) {
     g.strokeStyle = rgba(COL.pick, SKY.pick.a)
     g.lineWidth = SKY.pick.w
     g.beginPath()
-    g.arc(scrX(hit.x), scrY(hit.y), Math.max(5, rpx(hit.size) + 3), 0, TAU)
+    g.arc(scrX(hit.x), scrY(hit.y), Math.max(5, (hit.kind === 'sun' ? starR() : rpx(hit.size)) + 3, wornPx(hit) + 2), 0, TAU)
     g.stroke()
   }
+  placeStar()
 }
-// Where each docked bot's arc and lanes go on screen this frame (Orbit 1.2): the arc is centred on its home planet through the bot,
-// DOCK_ARC either side of it; each lane runs from the bot to the edge of another bound planet. Kept on S.dockAt for the tests.
-const DOCK_ARC = 0.62
-function dockSpots() {
-  const out = []
-  for (const o of S.bodies) {
-    if (o.kind !== 'bot' || o.where !== 'dock') continue
-    const p = S.byId.get(o.home)
-    if (!p) continue
-    const x = scrX(o.x)
-    const y = scrY(o.y)
-    const px = scrX(p.x)
-    const py = scrY(p.y)
-    const lanes = []
-    for (const id of o.lanes || []) {
-      const q = S.byId.get(id)
-      if (!q) continue
-      const qx = scrX(q.x)
-      const qy = scrY(q.y)
-      const len = Math.hypot(qx - x, qy - y) || 1
-      const edge = rpx(q.size) + 6
-      lanes.push({ planet: id, x: qx - ((qx - x) / len) * edge, y: qy - ((qy - y) / len) * edge })
-    }
-    // stuck: its stuck workers no cable shows (rail.js stuckBots less the ones on its cable), for the amber dot on the dock
-    const onCable = S.cables.filter((c) => c.bot === o.bot.id).reduce((n, c) => n + (c.stuck || 0), 0)
-    const stuck = Math.max(0, (S.stuck || []).filter((w) => w.bot === o.bot.id).length - onCable)
-    out.push({ bot: o.bot.id, planet: o.home, o, x, y, px, py, r: Math.hypot(x - px, y - py), a: Math.atan2(y - py, x - px), lanes, stuck, ring: ringPx(o, sxOf()) })
-  }
-  S.dockAt = out
-  return out
-}
-// Where each cable runs on screen this frame: from the bot's hull (the wheel's rim, or the satellite's box) to its planet's edge, and its
-// count badge on the bot's busy ring. Kept on S.cableAt for the tests.
-// The slack cable (stuck-1, 2026-12-19): when every worker on a cable is stuck it sags (a curve SLACK_SAG of its length below the line),
-// dashes and dims; when any is, its badge wears a small amber dot. All of it is still: nothing here reads the clock or the motion setting.
-const SLACK_SAG = 0.16
-const SLACK_MIN_PX = 6
-const STUCK_DOT = 3.4
 const STUCK_TICK_MS = 30 * 1000
 const stuckAfterMs = (snap) => {
   const m = Number(snap && snap.settings && snap.settings.stuckAfter)
   return (Number.isFinite(m) && m > 0 ? m : 20) * 60 * 1000
 }
-const amberDot = (x, y, al) => {
-  g.fillStyle = rgba(COL.hot, 0.95 * al)
-  g.beginPath()
-  g.arc(x, y, STUCK_DOT, 0, TAU)
-  g.fill()
-  if (!SKY.ink) return
-  // by day it wears the steady ring every amber mark does, on a rim of white
-  g.lineWidth = 1.4
-  for (const [r, col] of [[STUCK_DOT + 0.7, COL.pill], [STUCK_DOT + 2.1, COL.hot]]) {
-    g.strokeStyle = rgba(col, al)
-    g.beginPath()
-    g.arc(x, y, r, 0, TAU)
-    g.stroke()
-  }
-}
-function cableSpots() {
-  const out = []
-  for (const c of S.cables) {
-    const p = S.byId.get(c.planet)
-    const o = S.byId.get('bot:' + c.bot)
-    if (!p || !o) continue
-    const ox = scrX(o.x)
-    const oy = scrY(o.y)
-    const px = scrX(p.x)
-    const py = scrY(p.y)
-    const len = Math.hypot(px - ox, py - oy) || 1
-    const ux = (px - ox) / len
-    const uy = (py - oy) / len
-    const hull = rpx(o.botSize || 3) * (o.scale || 1) * (o.bot.kind === 'station' ? 0.95 : 0.8)
-    const edge = rpx(p.size) + 3
-    const hx = ox + ux * hull
-    const hy = oy + uy * hull
-    const ex = px - ux * edge
-    const ey = py - uy * edge
-    // the badge sits on the bot's busy ring where the cable leaves it (the design mock), so it reads as the bot's count
-    const ring = ringPx(o, sxOf())
-    // a slack cable hangs below the straight line (screen down), by SLACK_SAG of its length at the middle
-    const slack = c.stuck > 0 && c.stuck === c.n
-    const sag = slack ? Math.max(SLACK_MIN_PX, Math.hypot(ex - hx, ey - hy) * SLACK_SAG) : 0 // a short cable still visibly droops
-    out.push({ ...c, o, p, hx, hy, px: ex, py: ey, bx: ox + ux * ring, by: oy + uy * ring, slack, dot: c.stuck > 0, cx: (hx + ex) / 2, cy: (hy + ey) / 2 + sag * 2 })
-  }
-  S.cableAt = out
-  return out
-}
 const ell = (x, y, rx, ry) => {
   g.beginPath()
   g.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, TAU)
+}
+// The burning star's pictures (fire.js): the key pictures of its 8 s drift for one state, size and pixel ratio; the ones before are let go.
+// They are painted at the smallest of STAR.made that is no smaller than the star at rest, and the copy fits it, so a zoom, a resize or a large
+// sun never paints new ones each frame and the painting has a longest time. The sky does not matter: its light on the sky is drawn apart.
+//   keys  LOOP.keys pictures, painted when the page is idle, STAR_SLICE ms at most for each frame drawn; the star is still until they are all there
+//   all   what shows now, the ball and its flames, reach star radii to each side: two keys blended, made again at each step of the loop (15 a second, one for each slow drawing)
+//   ball  the ball alone, for over the lines that cross the middle; none when calm
+// A new state shows at once, painted at one px a px (a fifth of the time on a sharp screen), and is sharp a moment later.
+const STAR_EDGE = 'rgba(255,236,190,.85)' // the pale outline of the count
+const STAR_SLICE = 5 // ms
+const whenIdle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 250 }) : (f) => setTimeout(f, 0)
+let starSprite = null
+function starFire(state) {
+  const rest = starR(1)
+  const r = STAR.made.find((v) => v >= rest - 0.01) || STAR.made[STAR.made.length - 1]
+  const key = [state, r, S.dpr].join()
+  if (!starSprite || starSprite.key !== key) {
+    if (starSprite) for (const c of [starSprite.all, starSprite.ball, ...starSprite.keys]) if (c) c.width = 0 // its memory goes now, not when the page next cleans up
+    const R = Math.round(r * S.dpr)
+    const film = OrbitFire.film(R, state)
+    const n = film.side
+    starSprite = { key, R, film, all: makeCanvas(n, n), ball: state === 'calm' ? null : makeCanvas(2 * R, 2 * R), keys: [], reach: n / 2 / R, step: null, from: null, img: null, queued: false }
+    const m = OrbitFire.side(r, state)
+    const first = makeCanvas(m, m)
+    const x = first.getContext('2d')
+    const img = x.createImageData(m, m)
+    OrbitFire.paint(r, state, img.data)
+    x.putImageData(img, 0, 0)
+    const w = (m * R) / r
+    starSprite.all.getContext('2d').drawImage(first, (n - w) / 2, (n - w) / 2, w, w)
+    starBall(starSprite)
+  }
+  starDrift(starSprite)
+  return starSprite
+}
+function starBall(s) {
+  if (!s.ball) return
+  const y = s.ball.getContext('2d')
+  y.globalCompositeOperation = 'copy'
+  y.drawImage(s.all, s.R - s.film.side / 2, s.R - s.film.side / 2)
+  y.globalCompositeOperation = 'destination-in'
+  y.beginPath()
+  y.arc(s.R, s.R, s.R, 0, TAU)
+  y.fill()
+}
+/** Puts the loop's step for now into s.all, when it is another than the one there. */
+function starDrift(s) {
+  const still = S.reduced
+  const whole = s.film.done === OrbitFire.LOOP.keys
+  if (!whole) S.quick = true // it is painted a slice for each drawing
+  if (!s.keys.length || (!whole && !still && !document.hidden)) starPaint(s)
+  if (!s.keys.length) return
+  if (still) s.from = null
+  else if (whole && s.from == null) s.from = S.t - 0.5 / OrbitFire.LOOP.fps // it moves off from the still picture; half a step in, so a drawing a moment early or late never skips a step
+  const at = OrbitFire.at(s.from == null ? 0 : S.t - s.from)
+  if (at.step === s.step) return
+  s.step = at.step
+  const x = s.all.getContext('2d')
+  x.clearRect(0, 0, s.film.side, s.film.side)
+  x.globalCompositeOperation = 'lighter' // a and b add up to a whole
+  x.globalAlpha = 1 - at.w
+  x.drawImage(s.keys[at.a], 0, 0)
+  if (at.w) {
+    x.globalAlpha = at.w
+    x.drawImage(s.keys[at.b], 0, 0)
+  }
+  x.globalAlpha = 1
+  starBall(s)
+}
+/** Paints the next few rows of the next key when the page is idle. The first key goes on by itself: a still sky draws no next frame to ask. */
+function starPaint(s) {
+  if (s.queued) return
+  s.queued = true
+  whenIdle(() => {
+    s.queued = false
+    if (starSprite !== s) return
+    const n = s.film.side
+    if (!s.img) s.img = s.all.getContext('2d').createImageData(n, n)
+    const end = performance.now() + STAR_SLICE
+    if (s.film.work(s.img.data, () => performance.now() >= end)) {
+      const c = makeCanvas(n, n)
+      c.getContext('2d').putImageData(s.img, 0, 0)
+      s.keys.push(c)
+      if (s.film.done === OrbitFire.LOOP.keys) s.img = null
+      if (s.keys.length === 1) kick()
+    } else if (!s.keys.length) starPaint(s)
+  })
 }
 let sunSprite = null
 function sunCore(r) {
@@ -1818,6 +1782,7 @@ function amber(x, y, scale, t, pulse, still, alpha) {
 }
 // A shooting star leaves a finishing agent, away from the sun, for its first 3.5 s (not drawn under reduced motion).
 function shootingStar(b, x, y, u, sx0, sy0) {
+  S.quick = true
   let s0 = S.shots.get(b.agent.key)
   if (!s0) {
     s0 = [x, y]
@@ -1933,16 +1898,41 @@ function historyLine(h) {
   return today ? today + ' finished today, ' + h.total + ' ' + since : h.total + ' finished ' + since
 }
 
-function cardHtml(b) {
+// The bots a project is home to, by name: said in the planet's card and on the project's rail card.
+const homeOf = (id) => (S.railOn && S.raw ? S.raw.bots : []).filter((b) => (b.projects || []).some((p) => p && p.planet === id)).map((b) => b.name)
+// A bot's workers on its card, each a line: its task, the project and how it goes. What needs a look comes first.
+const LINE_ORDER = ['need', 'stuck', 'failed', 'working']
+const workersOf = (x) => {
+  const at = (w) => (LINE_ORDER.indexOf(S.markOf(w)) + LINE_ORDER.length + 1) % (LINE_ORDER.length + 1) // one that finished well (no mark) last
+  return OrbitBots.crewOf(x).sort((a, b) => at(a) - at(b))
+}
+function workerLine(w) {
+  const kind = S.markOf(w)
+  const quiet = kind === 'stuck' ? OrbitRail.quietOf(w, Date.now(), stuckAfterMs(S.raw), NEED) : null
+  const says = kind === 'need' ? 'needs you' : quiet !== null ? 'no progress ' + fmtSpan(quiet) : kind === 'failed' ? 'failed' : kind ? 'working <span data-clock="' + w.since + '">' + fmtClock(w.since) + '</span>' : 'finished'
+  return '<li class="job ' + (kind === 'need' || kind === 'stuck' || kind === 'failed' ? kind : kind ? 'run' : 'fin') + '"><span class="d">' + escHtml(w.label) + '</span> <span class="w">worker · ' + (w.project ? escHtml(w.project) + ' · ' : '') + says + '</span></li>'
+}
+
+function starCardHtml(under) {
+  const v = S.star
+  const stuck = v.stuck ? '<div class="where">' + v.stuck + '</div>' : ''
+  if (!v.n) return (under ? '<div class="where">' + v.title + '</div>' : '<h3>' + v.title + '</h3>') + stuck
+  const by = [escHtml(v.oldest.who), v.oldest.since ? OrbitDecide.AGE(Date.now() - v.oldest.since) : ''].filter(Boolean).join(' · ')
+  return '<h3>' + v.title + '</h3><div class="ask">Oldest: ' + escHtml(v.oldest.text) + '</div>' + (by ? '<div class="where">' + by + '</div>' : '') + '<div class="note">Click to ' + v.does + ' (or press D)</div>'
+}
+function cardHtml(b, own) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
-  // its subagents (and a bot's workers), one line each: description, then working with its time, or finished
+  // its subagents (and a bot's workers, workerLine), one line each: description, then working with its time, or finished
   const subsHtml = (subs) => {
     if (!subs || !subs.length) return ''
-    const li = subs.map((x) => '<li class="' + (x.state === 'finished' ? 'fin' : 'run') + '"><span class="d">' + esc(x.label) + '</span> <span class="w">' + (x.kind === 'worker' ? 'worker · ' : '') + (x.state === 'finished' ? 'finished' : 'working <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>') + '</span></li>')
+    const li = subs.map((x) => x.line || '<li class="' + (x.state === 'finished' ? 'fin' : 'run') + '"><span class="d">' + esc(x.label) + '</span> <span class="w">' + (x.kind === 'worker' ? 'worker · ' : '') + (x.state === 'finished' ? 'finished' : 'working <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>') + '</span></li>')
     return '<ul class="subs">' + li.join('') + '</ul>'
   }
+  const crewHtml = (x) => subsHtml([...workersOf(x).map((w) => ({ line: workerLine(w) })), ...OrbitBots.moonsIn(x)])
   const row = (k, v) => (v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : '')
   if (b.kind === 'worker') return workerCardHtml(b.w)
+  // the star: what waits, then the sun's own card when one is set; with nothing waiting the sun's own leads
+  if (b.kind === 'sun' && !own) return b.hidden ? starCardHtml() : S.star.n ? starCardHtml() + '<div class="of-sun">' + cardHtml(b, true) + '</div>' : cardHtml(b, true) + starCardHtml(true)
   if (b.kind === 'sun' || b.kind === 'moonlet') {
     const a = b.agent
     const past = b.kind === 'sun' ? historyLine(S.raw && S.raw.history) : ''
@@ -1961,26 +1951,28 @@ function cardHtml(b) {
   }
   if (b.kind === 'bot') {
     const x = b.bot
-    if (NEED.bot(x)) return waitCardHtml(b, esc)
+    if (NEED.bot(x)) return waitCardHtml(b, esc, crewHtml(x))
     const look = BOT_STATE[x.state] ? x.state : 'idle' // a bot snapshot.needs does not name is not drawn as needing you
     let st = '<b>' + BOT_STATE[look] + '</b>'
     if (x.since && look === 'working') st += ' · <span data-clock="' + x.since + '">' + fmtClock(x.since) + '</span>'
     else if (look !== 'paused') st += x.lastActivityAt ? ' · last message <span data-clock="' + x.lastActivityAt + '">' + fmtClock(x.lastActivityAt) + '</span> ago' : ' · no chat activity yet'
     const n = x.chats
     const note = b.pinNote ? b.pinNote : x.chat ? 'Click to open its chat.' : 'No open chat to show.'
-    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + look + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('projects', (x.projects || []).map((q) => (q.name || 'a removed project') + (q.planet ? '' : ' (not in the sky)')).join(', ')) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl>' + subsHtml(x.subs) + '<div class="note">' + esc(note) + '</div>'
+    return '<h3>' + esc(x.name) + '</h3><div class="st bot-' + look + '">' + st + '</div><dl>' + row('for', x.purpose) + row('agent', x.agent) + row('projects', (x.projects || []).map((q) => (q.name || 'a removed project') + (q.planet ? '' : ' (not in the sky)')).join(', ')) + row('chats', n + (n === 1 ? ' chat · satellite' : ' chats · station')) + '</dl>' + crewHtml(x) + '<div class="note">' + esc(note) + '</div>'
   }
   if (b.kind === 'ring') {
     const n = b.agents
     return '<h3>' + esc(b.name) + '</h3><div class="st"><b>worktree</b> · ' + n + (n === 1 ? ' agent' : ' agents') + '</div><dl>' + row('branch', b.branch) + row('project', b.project) + '</dl>'
   }
   if (b.kind === 'planet') {
-    if (b.idle) return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · no live agents</div>'
+    const homes = homeOf(b.id)
+    const home = homes.length ? '<div class="where">home of ' + esc(homes.join(', ')) + '</div>' : ''
+    if (b.idle) return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · no live agents</div>' + home
     // its own agents (the dots) and the workers bots have out on it (the rail's card): the planet grows with both
     const card = (S.rail || []).find((c) => c.planet === b.id)
     const out = card ? card.workers.filter((w) => w.state !== 'done').length : 0
     const own = b.count - (card ? card.workers.length : 0)
-    return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · ' + own + (own === 1 ? ' agent' : ' agents') + (out ? ' · ' + out + (out === 1 ? ' worker' : ' workers') + ' out' : '') + '</div><div class="note">Click to zoom into this system.</div>'
+    return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · ' + own + (own === 1 ? ' agent' : ' agents') + (out ? ' · ' + out + (out === 1 ? ' worker' : ' workers') + ' out' : '') + '</div>' + home + '<div class="note">Click to zoom into this system.</div>'
   }
   return '<h3>' + esc(b.name) + '</h3><div class="st"><b>project</b> · no live agents</div>'
 }
@@ -1989,7 +1981,7 @@ function cardHtml(b) {
 // oldest 18h", its first questions and "+4 more", then "working · 9s" when it works, "not bound to a project · idle since 09:02" (or its
 // project), and what a click does.
 const CARD_ASKS = 3
-function waitCardHtml(b, esc) {
+function waitCardHtml(b, esc, crew) {
   const x = b.bot
   const mine = OrbitDecide.oldestFirst(decideItems().filter((it) => it.botId === x.id))
   const askOf = (w) => (w.questions[Math.max(0, firstOpenQi(w))] || {}).prompt || w.title
@@ -2004,7 +1996,7 @@ function waitCardHtml(b, esc) {
   const clock = (ms) => '<span data-clock="' + ms + '">' + fmtClock(ms) + '</span>'
   const list = asks.slice(0, CARD_ASKS).map((q) => '<div class="ask">' + esc(q) + '</div>').join('') + (asks.length > CARD_ASKS ? '<div class="where">+' + (asks.length - CARD_ASKS) + ' more</div>' : '')
   const now = works ? '<div class="st bot-working"><b>working</b>' + (x.since ? ' · ' + clock(x.since) : '') + '</div>' : ''
-  return '<h3>' + esc(x.name) + '</h3><div class="st bot-needs-you"><b>' + Math.max(1, asks.length) + ' waiting</b>' + (since ? ' · ' + (asks.length > 1 ? 'oldest ' : '') + clock(since) : '') + '</div>' + list + now + '<div class="where">' + esc(where) + '</div><div class="note">' + esc(note) + '</div>'
+  return '<h3>' + esc(x.name) + '</h3><div class="st bot-needs-you"><b>' + Math.max(1, asks.length) + ' waiting</b>' + (since ? ' · ' + (asks.length > 1 ? 'oldest ' : '') + clock(since) : '') + '</div>' + list + now + crew + '<div class="where">' + esc(where) + '</div><div class="note">' + esc(note) + '</div>'
 }
 
 // ---------------------------------------------------------------- to-do beads (design cards concept 2, rail.js todoView)
@@ -2057,6 +2049,8 @@ function hideCard() {
 // ellipsis inside it (orbit.css .card). The sky is still while a card shows (the clock stops on a hover), so this is one run per show.
 const CARD_MAX_W = 290 // px, as orbit.css .card: the inline max-width set below replaces the stylesheet's, so it repeats the cap
 const CARD_GAP = 14 // px between the card and what it is about
+// How far a bot's ring and diamonds reach in px as drawn now (0: it wears none, or it is no bot in its seat).
+const wornPx = (b) => (b.kind === 'bot' && S.seats.has(b.id) ? OrbitBots.wornReach(b.bot.kind, b.botSize * (b.scale || 1) * sxOf(), S.seats.get(b.id), NEED.bot(b.bot)) : 0)
 function placeCard() {
   if (card.hidden) return
   const box = app.getBoundingClientRect()
@@ -2064,10 +2058,11 @@ function placeCard() {
   card.style.maxWidth = Math.min(CARD_MAX_W, Math.max(120, skyW - 12)) + 'px'
   const cw = card.offsetWidth
   const ch = card.offsetHeight
+  const oy = cv.getBoundingClientRect().top - box.top // the sky starts under the header, the card is placed from the panel's top
   const fixed = []
   let a // the box of what it is about: [l, t, r, b] in px of the panel
   let spots
-  const b = S.cardRow ? null : S.byId.get(S.pinnedId || S.hoverId)
+  const b = S.cardRow ? null : S.byId.get(S.pinnedId || S.hoverId || (S.starFocus ? 'sun' : null))
   if (S.cardRow && typeof S.cardRow.getBoundingClientRect === 'function') {
     // a rail row's card: beside the rail, level with the row, never over the rail
     const rail = railEl.getBoundingClientRect()
@@ -2078,19 +2073,19 @@ function placeCard() {
   } else {
     if (b && b.kind !== 'ring') {
       const x = scrX(b.x)
-      const y = scrY(b.y)
-      const r = b.kind === 'bot' ? OrbitBots.solidReachOf(b.bot.kind, b.botSize * (b.scale || 1), sxOf(), OrbitBots.lookOf(b.bot.state, NEED.bot(b.bot))) : Math.max(5, rpx(b.size) + 3)
-      fixed.push({ c: [x, y, r], owner: 'about' })
-      a = [x - r, y - r, x + r, y + r]
+      const y = scrY(b.y) + oy
+      const r = b.kind === 'bot' ? OrbitBots.solidReachOf(b.bot.kind, b.botSize * (b.scale || 1), sxOf(), OrbitBots.lookOf(b.bot.state, NEED.bot(b.bot))) : Math.max(5, (b.kind === 'sun' ? starR() : rpx(b.size)) + 3)
+      fixed.push({ c: [x, y, Math.max(r, wornPx(b))], owner: 'about' })
       // its own name or label is part of what it is about
       const L = S.botLabs && S.botLabs.get(b.id)
-      if (L) fixed.push({ b: [L.x - L.pw / 2, L.y - FONT_BOT - 2, L.x + L.pw / 2, L.y - FONT_BOT - 2 + L.ph], owner: 'about' })
+      if (L) fixed.push({ b: [L.x - L.pw / 2, oy + L.y - FONT_BOT - 2, L.x + L.pw / 2, oy + L.y - FONT_BOT - 2 + L.ph], owner: 'about' })
       if (b.kind === 'planet' && b.labA > 0.02) {
         g.font = '500 ' + FONT_PLANET + 'px ' + SANS
         const tw = g.measureText(b.label).width
-        fixed.push({ b: [b.lx - tw / 2, b.ly - FONT_PLANET, b.lx + tw / 2, b.ly + 4], owner: 'about' })
+        fixed.push({ b: [b.lx - tw / 2, oy + b.ly - FONT_PLANET, b.lx + tw / 2, oy + b.ly + 4], owner: 'about' })
       }
-      // the card goes round all of it
+      // the card goes round all of it, and off the planets it lights (lightUp) when it can
+      a = [x, y, x, y]
       for (const q of fixed) {
         const k = q.c ? [q.c[0] - q.c[2], q.c[1] - q.c[2], q.c[0] + q.c[2], q.c[1] + q.c[2]] : q.b
         a = [Math.min(a[0], k[0]), Math.min(a[1], k[1]), Math.max(a[2], k[2]), Math.max(a[3], k[3])]
@@ -2099,6 +2094,18 @@ function placeCard() {
       const x = S.pointer.x - box.left
       const y = S.pointer.y - box.top
       a = [x, y, x, y]
+    }
+    const bot = b && b === spotBot() ? b : null
+    if (bot) {
+      for (const q of fixed) q.weight = 20 // with no clear spot it lies on a planet it lights before the bot itself
+      g.font = '500 ' + FONT_PLANET + 'px ' + SANS
+      for (const id of litPlanets(bot)) {
+        const p = S.byId.get(id)
+        if (!p || p.kind !== 'planet') continue
+        fixed.push({ c: [scrX(p.x), scrY(p.y) + oy, rpx(p.size) + 3], owner: 'lit' })
+        const tw = g.measureText(p.label).width
+        if (p.labA > 0.02) fixed.push({ b: [p.lx - tw / 2, oy + p.ly - FONT_PLANET, p.lx + tw / 2, oy + p.ly + 4], owner: 'lit' })
+      }
     }
     // to its right, its top level with the middle; to its left; the same rising from the middle; under it; over it; then the corners
     const my = (a[1] + a[3]) / 2
@@ -2112,7 +2119,7 @@ function placeCard() {
       : [[R, below], [Lx, below], [R, above], [Lx, above]]
   }
   const drawer = $('decide')
-  if (!drawer.hidden) fixed.push({ b: [0, 0, parseFloat(drawer.style.width) || drawer.offsetWidth, drawer.offsetHeight], owner: 'drawer' })
+  if (!drawer.hidden) fixed.push({ b: [0, oy, parseFloat(drawer.style.width) || drawer.offsetWidth, oy + drawer.offsetHeight], owner: 'drawer' })
   const at = OrbitLayout.solve({ panel: [0, 0, skyW, box.height], fixed, items: [{ id: 'card', spots, parts: (x, y) => [{ b: [x - cw / 2, y - ch / 2, x + cw / 2, y + ch / 2] }], edge: 6, label: true }] }).get('card')
   card.style.left = at.x - cw / 2 + 'px'
   card.style.top = at.y - ch / 2 + 'px'
@@ -2133,8 +2140,8 @@ function hitTest(px, py) {
   // every body as drawn: its projected place, drawn radius and depth; pick.js passes over one that a nearer body covers here
   const cands = []
   for (const b of S.bodies) {
-    if (b.hidden) continue
-    cands.push({ x: scrX(b.x), y: scrY(b.y), r: rpx(b.size), reach: Math.max(9, rpx(b.size) + 3), rank: rank[b.kind], z: depthOf(b), ref: b })
+    const r = b.kind === 'sun' ? starR() : rpx(b.size)
+    cands.push({ x: scrX(b.x), y: scrY(b.y), r, reach: Math.max(9, r + 3, wornPx(b)), rank: rank[b.kind], z: depthOf(b), ref: b })
   }
   const won = OrbitPick.pick(cands, x, y, S.tilt > 0)
   let best = won ? won.ref : null
@@ -2145,7 +2152,7 @@ function hitTest(px, py) {
   for (const r of S.rings) {
     if (r.kind !== 'ring' || (z && !inSystem(r.parent, z))) continue
     const rx = r.r * sxOf()
-    const ry = ryOf(r.r)
+    const ry = ringRy(r)
     const nx = (x - scrX(r.parent.x)) / rx
     const ny = (y - scrY(r.parent.y)) / ry
     const d = Math.abs(Math.hypot(nx, ny) - 1) * Math.min(rx, ry)
@@ -2165,13 +2172,13 @@ cv.addEventListener('pointermove', (ev) => {
   if (id !== S.hoverId) {
     S.hoverId = id
     if (b && !S.pinnedId) showCard(b, false)
-    else if (!b && !S.pinnedId) hideCard()
+    else if (!b && !S.pinnedId) restCard()
     kick()
   } else if (b) placeCard()
 })
 cv.addEventListener('pointerleave', () => {
   S.hoverId = null
-  if (!S.pinnedId) hideCard()
+  if (!S.pinnedId) restCard()
   kick()
 })
 cv.addEventListener('click', async (ev) => {
@@ -2183,6 +2190,7 @@ cv.addEventListener('click', async (ev) => {
     else if (S.zoomId) zoom(null)
     return
   }
+  if (b.kind === 'sun') return starGo()
   if (b.kind === 'bot') {
     // A bot that needs you: its item opens in the drawer, and you stay in Orbit (concept 2, 2026-12-20; stay where you are).
     const wait = botWait(b.bot)
@@ -2196,9 +2204,19 @@ cv.addEventListener('click', async (ev) => {
     }
   } else if (b.kind === 'planet') {
     zoom(b.id)
-  } else if (b.kind === 'sun' && S.zoomId) {
-    zoom(null)
-  } else if ((b.kind === 'moonlet' || b.kind === 'sun') && b.agent && b.agent.terminalId) {
+  } else if (b.kind === 'moonlet') return agentGo(b)
+  else pinCard(b, '')
+})
+// A click on the star, or Enter on its button. Something waits: the drawer, on the oldest (again: closed). Nothing waits: out of a zoom,
+// or what a set sun does (its agent's terminal, else its card, pinned); the bare star does nothing.
+function starGo() {
+  if (S.star.n) return toggleDecide()
+  const sun = S.byId.get('sun')
+  if (S.zoomId) return zoom(null)
+  if (!sun.hidden) return sun.agent ? agentGo(sun) : pinCard(sun, '')
+}
+async function agentGo(b) {
+  if (b.agent.terminalId) {
     // D5: focus its terminal pane. terminal.focus is a worker call, so the worker makes it. A worker in the rail makes the same call.
     try {
       const r = await orca.plugin.request('orbit.focus', { terminalId: b.agent.terminalId })
@@ -2207,14 +2225,8 @@ cv.addEventListener('click', async (ev) => {
     } catch (e) {
       pinCard(b, 'Could not focus the pane: ' + (e.code || e.message))
     }
-  } else if (b.kind === 'sun' && !b.agent) {
-    pinCard(b, '')
-  } else if (b.kind === 'moonlet' || b.kind === 'sun') {
-    pinCard(b, 'No terminal pane to focus: this agent runs in a chat, so the card is all there is.')
-  } else {
-    pinCard(b, '')
-  }
-})
+  } else pinCard(b, 'No terminal pane to focus: this agent runs in a chat, so the card is all there is.')
+}
 function pinCard(b, note, autoMs) {
   b.pinNote = note
   S.pinnedId = b.id
@@ -2238,12 +2250,18 @@ function zoom(id) {
 $('back').addEventListener('click', () => zoom(null))
 addEventListener('keydown', (e) => {
   const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')
-  if ((e.key === 'd' || e.key === 'D') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) return toggleDecide()
+  if ((e.key === 'd' || e.key === 'D') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) {
+    toggleDecide()
+    if (!S.decideOpen) keysToStar()
+    return
+  }
   if (!e.metaKey && !e.ctrlKey && !e.altKey && !typing && decideKey(e)) return e.preventDefault()
   const over = e.key === 'Escape' && OVERLAYS.find((o) => o.on())
   if (over) {
     over.close()
-    if (over.focus) $(over.focus).focus() // the keyboard goes back to the control that opened it
+    // the keyboard goes back to the control that opened it
+    if (over.focus) $(over.focus).focus()
+    else keysToStar()
     return
   }
   if (e.key === 'Escape' && (S.onlyKind || S.onlyAway)) return filterSky(null)
@@ -2260,7 +2278,8 @@ setInterval(() => {
   const a = Array.from(P.ring.subarray(0, k)).sort((x, y) => x - y)
   const mean = a.reduce((s, v) => s + v, 0) / k
   const ball = Array.from(P.ball.subarray(0, k)).reduce((s2, v) => s2 + v, 0) / k
-  orca.plugin.request('orbit.perf', { mean, ball, p95: a[Math.floor(k * 0.95)], frames: k, w: S.w, h: S.h, dpr: S.dpr, reduced: S.reduced }).catch(() => {})
+  orca.plugin.request('orbit.perf', { mean, ball, p95: a[Math.floor(k * 0.95)], frames: k, rate: (P.n - P.n0) / 30, w: S.w, h: S.h, dpr: S.dpr, reduced: S.reduced }).catch(() => {})
+  P.n0 = P.n
 }, 30000)
 
 // ---------------------------------------------------------------- dom
@@ -2618,6 +2637,7 @@ function buildSettings(rows) {
     S.tiltDragging = true
     S.tilt = OrbitTilt.radOf(tilt.value)
     refit()
+    relayout()
     SET.tiltOut.textContent = angleText(tilt.value)
     tilt.setAttribute('aria-valuetext', angleText(tilt.value))
     kick()
@@ -2676,10 +2696,10 @@ function buildSettings(rows) {
   bots.type = 'checkbox'
   bots.addEventListener('change', () => sendConfig({ bots: bots.checked }))
   el('span', '', 'Show Orca bots', blab)
-  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. On by default; untick to hide them. It asks the orca command line tool every 45 seconds or so; with no tool, or no bots, the sky stays as it is, and it looks again every 10 minutes. A working bot gets a bright ring, ripples and a label with how long; one waiting on you wears a steady amber ring and says needs you: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
+  el('p', 'set-hint', 'A bot with several chats is a station, a bot with one chat a satellite, on a ring outside the planets. Click one to open its chat. On by default; untick to hide them. It asks the orca command line tool every 45 seconds or so; with no tool, or no bots, the sky stays as it is, and it looks again every 10 minutes. A working bot wears an open ring and its name, and each worker it has out is a diamond, in that opening and by the planet it works on; hover the bot for how long and what on, and to light its workers. One waiting on you wears a closed amber ring: Orca reports it blocked or waiting on a person, or its last reply ended asking you something (a red line or a question) and you have not answered yet.', sb)
   SET.botsNote = el('p', 'set-msg', '', sb)
   SET.bots = bots
-  // stuck workers (the slack cable): how long a working worker may show no progress before its cable goes slack
+  // stuck workers: how long a working worker may show no progress before it counts as stuck
   const srow = el('div', 'set-row', null, sb)
   el('label', 'set-lab', 'Stuck after', srow)
   const stuckAfter = el('input', 'set-text set-num', null, srow)
@@ -2692,7 +2712,7 @@ function buildSettings(rows) {
   el('span', 'set-msg', 'min', srow)
   SET.stuckAfter = stuckAfter
   el('p', 'set-hint', 'While you were away: when Orbit has not been on screen for 15 minutes or more, a card on top of the rail says what changed meanwhile, one line per kind (finished, failed in red, new waits, went idle, and a worker still stuck, listed once). Click a line to show only those in the sky. × or a minute folds it to one line until you are next away.', sb)
-  el('p', 'set-hint', 'A worker that is working but has written nothing to its session (no message, no tool call) and changed no status for this long counts as stuck: its bot\'s cable sags and dashes, an amber dot sits on its count (or on the dock of a bot at home), its row tops its card in the rail with "no progress 42m", and the scoreboard says how many. Nothing moves or blinks. 5 to 240 minutes; 20 by default.', sb)
+  el('p', 'set-hint', 'A worker that is working but has written nothing to its session (no message, no tool call) and changed no status for this long counts as stuck: its diamond turns hollow and amber, at its bot and by its planet, its row tops its card in the rail with "no progress 42m", and the scoreboard says how many. Nothing moves or blinks. 5 to 240 minutes; 20 by default.', sb)
   el('p', 'set-hint', 'Decide now (D): a click on an option shows "Handing «option» to <bot>… undo" for 6 s, then hands your choice to that bot (Orbit reads the item again first, and sends it once) and you stay where you are. Undo in those 6 s sends nothing; closing the drawer or the panel does not cancel it. A round from the keys: with the drawer open, 1, 2, 3… pick an option on the focused wait, → or Enter moves to the next, ← back, Esc closes; no key opens a chat. "Open chat ↗" on a card is the only thing in the drawer that opens a chat. Orbit never types into a terminal.', sb)
 
   // to-do lists: where a worker's list comes from
@@ -2830,6 +2850,17 @@ function todoLine(v) {
 // Built fresh from the snapshot, then patched into the list (panel/patch.js): a row or card that draws the same is the same node after
 // a post, so its hover card, focus and the list's scroll stay. A row's listeners read row._live (its worker now), not the worker it was
 // built with, so a kept row acts on the latest snapshot.
+// The rail's side of a hovered bot (lightUp): its workers' rows are lit, the others dim (orbit.css [data-lit]).
+function lightRail() {
+  const b = spotBot()
+  S.litBot = b ? b.bot.id : null
+  if (b) railEl.dataset.lit = 'on'
+  else delete railEl.dataset.lit
+  for (const r of S.railRows.values()) {
+    if (b && r._live.botId === b.bot.id) r.dataset.lit = 'on'
+    else delete r.dataset.lit
+  }
+}
 function renderRail() {
   const cs = S.rail || []
   const now = Date.now()
@@ -2877,7 +2908,7 @@ function renderRail() {
     // "home of <bot>" for a bot bound to this planet (Orbit 1.2), "from <bot>" for the rest, then how long
     const from = document.createElement('div')
     from.className = 'from'
-    const home = c.home || []
+    const home = homeOf(c.planet) // every bot that lives here, with a worker out or not: nothing in the sky says it
     const away = c.bots.filter((n) => !home.includes(n))
     const part = (text, cls) => {
       const s = document.createElement('span')
@@ -2899,6 +2930,7 @@ function renderRail() {
       row.style.top = at.rows[i].y - at.y + 'px'
       row.dataset.card = c.planet
       row.dataset.id = w.id
+      if (S.litBot === w.botId) row.dataset.lit = 'on' // as lightRail left it, so a post does not touch a lit row
       row.title = w.label + ' · from ' + w.bot + ' · click: ' + RAIL_GO[railGo(w)](w)
       row.appendChild(astroIcon(w))
       const task = document.createElement('span')
@@ -3096,6 +3128,7 @@ function renderAway() {
 function fitAwaySky() {
   const was = [S.sx, S.sy, String(S.awayBox)].join()
   refit()
+  relayout()
   if (was !== [S.sx, S.sy, String(S.awayBox)].join()) kick()
 }
 // The folded line's height at a width, read from the page once per width and words.
@@ -3137,7 +3170,7 @@ function announce(snap) {
 }
 
 // ---------------------------------------------------------------- the decide-now drawer (Orbit 1.3; panel/decide.js draws it)
-// Closed: a slim amber edge tab on the left of the sky with the count, no glow and no pulse. D or a click toggles it. Open: about 30% of
+// Closed, the star in the middle has the count (star.js). D, a click on the star or Enter on it toggles the drawer. Open: about 30% of
 // the sky wide on a big panel, never under DECIDE_MIN_W (the sidebar keeps a 40 px strip of sky), as tall as its content.
 const decideUi = { expanded: new Set(), busy: null, msg: {}, pending: new Map(), flying: new Set(), handed: new Map(), focus: null, win: null, still: false }
 const DECIDE_MIN_W = 320 // 30% of a 1110 px panel's sky is too narrow for a card's buttons
@@ -3256,6 +3289,7 @@ const drawerStrip = () => (S.docked && S.decideOpen ? drawerWidth() : 0)
 function fitDrawer() {
   if (S.dl === drawerStrip()) return
   refit()
+  relayout()
   if (!S.hold && S.hoverId) {
     S.hoverId = null
     if (!S.pinnedId) hideCard()
@@ -3263,7 +3297,7 @@ function fitDrawer() {
   kick()
 }
 const decideItems = () => (S.snap && S.snap.decide && S.snap.decide.on !== false && S.snap.decide.items) || []
-// The drawer's rows: snapshot.needs in its order, so the edge tab, the drawer's head and the scoreboard all show this list's length. An entry
+// The drawer's rows: snapshot.needs in its order, so the star, the drawer's head and the scoreboard all show this list's length. An entry
 // with a decide item is that item's card or row; an agent, or a bot that asks with no item, is a plain row.
 const waitingRows = () => NEED.list
 function drawerRows() {
@@ -3278,24 +3312,85 @@ function toggleDecide(open) {
     // a new round: on the oldest open wait (renderDecide picks it)
     S.decideRound = { start: Date.now(), decided: new Map(), done: false, foldTimer: null }
     decideUi.focus = null
+    if (S.pinnedId === 'sun') unpin()
+    // the star may lie under the drawer now: let go of a hover on it, which would hold the sky still
+    if (!S.hold && S.hoverId === 'sun') {
+      S.hoverId = null
+      hideCard()
+    }
   }
   if (!S.decideOpen && S.decideRound) {
     clearTimeout(S.decideRound.foldTimer)
     S.decideRound = null
   }
   renderDecide()
+  // the keyboard follows it in from the star, so Enter there goes to the next question
+  if (S.decideOpen && !was && document.activeElement === $('star')) $('decide').focus()
 }
+// ---------------------------------------------------------------- the star in the middle (star.js decides, render() draws, this is its button)
+// What it says now. Worked out again on every snapshot and on the calm line's tick, so midnight makes a question old with no new snapshot.
+function renderStar() {
+  const items = new Map(decideItems().map((it) => ['item:' + it.key, it]))
+  const ask = (need) => {
+    const it = items.get(need.id)
+    if (it) return { text: (it.questions[Math.max(0, firstOpenQi(it))] || {}).prompt || it.title, who: it.bot }
+    return need.kind === 'bot' ? { text: OrbitDecide.askText(need), who: need.label } : { text: need.label, who: '' }
+  }
+  const was = S.star
+  S.star = OrbitStar.view(waitingRows(), Date.now(), { ask, age: OrbitDecide.AGE, readOnly: !!(S.snap && S.snap.decide && S.snap.decide.readOnly), stuck: S.who && S.who.stuck ? S.who.stuck.length : 0 })
+  const b = $('star')
+  b.setAttribute('aria-label', S.star.label)
+  b.setAttribute('aria-expanded', S.decideOpen ? 'true' : 'false')
+  if (was.old !== S.star.old || was.n !== S.star.n) kick()
+}
+// The button lies on the drawn star. It is out of the tab order while the star cannot be seen: under the open drawer, or off a zoomed sky.
+function placeStar() {
+  const b = $('star')
+  const sun = S.byId.get('sun')
+  if (!sun || !S.w) return
+  const r = starR() + 2
+  const x = scrX(sun.x)
+  const y = scrY(sun.y)
+  const box = $('decide')
+  const under = S.decideOpen && x - r < drawerWidth() && y - r < box.offsetHeight
+  b.hidden = under || x < S.dl || x > S.sw || y < 0 || y > S.h
+  const at = { left: x - r, top: y - r, width: 2 * r, height: 2 * r }
+  for (const k in at) {
+    const v = at[k].toFixed(1) + 'px'
+    if (b.style[k] !== v) b.style[k] = v
+  }
+}
+// The drawer closed under the keyboard: it lands on the star, or on "← all" when a zoom has the star out of view. A focus the person has
+// put elsewhere stays. The star's card does not open by itself then (S.starQuiet).
+function keysToStar(inside) {
+  const at = document.activeElement
+  if (!inside && at && at !== document.body && !$('decide').contains(at)) return
+  placeStar()
+  S.starQuiet = true
+  $(S.byId.has('sun') && $('star').hidden ? 'back' : 'star').focus()
+  S.starQuiet = false
+}
+const restCard = () => (S.starFocus ? showCard(S.byId.get('sun'), false) : hideCard())
+$('star').addEventListener('click', starGo)
+$('star').addEventListener('focus', () => {
+  if (S.starQuiet || S.pinnedId || !S.byId.has('sun')) return
+  S.starFocus = true
+  showCard(S.byId.get('sun'), false)
+})
+$('star').addEventListener('blur', () => {
+  if (!S.starFocus) return
+  S.starFocus = false
+  if (!S.pinnedId && !S.hoverId) hideCard()
+})
 function renderDecide() {
   const items = decideItems()
-  const n = waitingRows().length
-  const tab = $('decide-tab')
   const box = $('decide')
-  if (!n) S.decideOpen = false
+  if (!waitingRows().length) S.decideOpen = false
   fitDrawer()
-  tab.hidden = !n || !!S.decideOpen
-  $('decide-n').textContent = String(n)
-  tab.setAttribute('aria-expanded', S.decideOpen ? 'true' : 'false')
+  renderStar()
+  const inside = !S.decideOpen && !box.hidden && box.contains(document.activeElement)
   box.hidden = !S.decideOpen
+  if (inside) keysToStar(true)
   if (!S.decideOpen) return
   const live = new Set(items.map((i) => i.key))
   for (const k of [...decideUi.expanded]) if (!live.has(k)) decideUi.expanded.delete(k)
@@ -3372,7 +3467,6 @@ async function openNeedChat(n) {
   }
   renderDecide()
 }
-$('decide-tab').addEventListener('click', () => toggleDecide(true))
 // The legend, behind the ? by the gear
 function toggleLegend(open) {
   S.legendOpen = open
@@ -3385,7 +3479,7 @@ $('help').addEventListener('click', () => toggleLegend(!S.legendOpen))
 // anywhere else closes it. That press's click is swallowed in the capture phase, so the click that closes never also opens a bot's chat,
 // focuses a terminal or presses a button: a stray close does not act. The away card lies on top of the open list, so it is inside it.
 const OVERLAYS = [
-  { on: () => S.decideOpen, in: ['decide', 'decide-tab'], close: () => toggleDecide(false) },
+  { on: () => S.decideOpen, in: ['decide'], close: () => toggleDecide(false) },
   { on: () => S.legendOpen, in: ['legend', 'help'], close: () => toggleLegend(false), focus: 'help' },
   { on: railOver, in: ['rail', 'rail-btn', 'away'], close: () => toggleRail(false), focus: 'rail-btn' }
 ]
@@ -3416,7 +3510,7 @@ const SCORE_KINDS = ['working', 'waiting', 'failing', 'stuck']
 function renderScore(raw) {
   S.down = (raw.sources && raw.sources.down) || null
   S.who = OrbitScore.who(raw)
-  // stuck workers (the slack cable): "N stuck" in amber, only above 0; a click shows only their bots
+  // stuck workers: "N stuck" in amber, only above 0; a click shows only their bots
   const stuck = OrbitRail.stuckBots(raw.bots, Date.now(), stuckAfterMs(raw), NEED)
   S.stuckKey = JSON.stringify(stuck.map((w) => w.id))
   S.who.stuck = stuck.map((w) => ({ key: 'bot:' + w.bot, label: w.label + ' · ' + w.name + ' · ' + fmtSpan(w.quiet) }))
@@ -3478,7 +3572,7 @@ function renderDusk(raw, dusk) {
   d.style.opacity = on ? String(Math.round(dusk * 100) / 100) : '0'
 }
 ;(function calmTick() {
-  if (S.raw) renderCalm(S.raw)
+  if (S.raw) (renderCalm(S.raw), renderStar())
   setTimeout(calmTick, CALM_TICK_MS)
 })()
 function showScoreList(kind) {
@@ -3545,19 +3639,19 @@ function apply(raw) {
   renderRail()
   renderAway()
   // positions need a first pass before anything draws, otherwise bodies flash at 0,0
-  place(0)
+  place()
   S.hoverId = S.byId.has(hoverId) ? hoverId : null
   S.pinnedId = S.byId.has(pinned) ? pinned : null
   if (S.zoomId && !S.byId.has(S.zoomId)) zoom(null)
-  const keep = S.byId.get(S.pinnedId || S.hoverId)
+  renderDecide() // before the card: the star's says what waits
+  const keep = S.byId.get(S.pinnedId || S.hoverId || (S.starFocus ? 'sun' : null))
   const row = !keep && S.rowCard ? S.railRows.get(S.rowCard) : null // a rail row's card stays open while its row is still there
   if (keep) showCard(keep, !!S.pinnedId)
   else if (row) showCard({ kind: 'worker', w: row._live, row }, false)
   else hideCard()
   applyHold()
-  renderDecide()
   renderSettings()
-  kick()
+  kick(true)
 }
 
 // Which sky is drawn: the Sky setting (light or dark), else (auto, or an older worker with no setting) Orca's theme. A change drops every
@@ -3675,6 +3769,10 @@ async function resync() {
   orca.plugin.on('orbit.clock', (m) => {
     S.clock = typeof m.t === 'number' ? m.t : null
     if (S.clock != null) S.t = S.clock
+    kick()
+  })
+  orca.plugin.on('orbit.pace', (m) => {
+    S.fast = m.fast === true
     kick()
   })
   orca.plugin.on('orbit.hover', (m) => holdHover(m && m.hold))

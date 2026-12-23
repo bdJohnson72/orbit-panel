@@ -14,7 +14,7 @@ export type Config = {
   dusk?: false // false = no dusk warmth after a long stretch of deciding; absent = on (the default)
   labelSize?: 'small' | 'large' // the Label size setting; absent = default (today's sizes)
   sky?: 'light' | 'dark' // the Sky setting: draw this sky whatever Orca's theme; absent = auto, follow the theme
-  stuckAfter?: number // minutes a working worker may go with no progress before it counts as stuck (the slack cable); absent = STUCK_AFTER_MIN
+  stuckAfter?: number // minutes a working worker may go with no progress before it counts as stuck; absent = STUCK_AFTER_MIN
   beads?: false // false = Orbit never runs bd (the Beads switch); absent = on: a store it finds is read
   beadsStores?: BeadsPair[] // where a repo's Beads store is when it is outside the repo
   previewAgents?: number // dev: pad with n fake agents to look at growth
@@ -35,7 +35,7 @@ const previewBot = (v: unknown): PreviewBot | null => {
   return { state: o.state, workers: Number.isFinite(n) ? Math.max(0, Math.min(4, n)) : 0, project: typeof o.project === 'string' ? o.project.trim() : '' }
 }
 
-// "Stuck after" (the slack cable, 2026-12-19): whole minutes, STUCK_AFTER_LO..STUCK_AFTER_HI; the default is no setting.
+// "Stuck after" (2026-12-19): whole minutes, STUCK_AFTER_LO..STUCK_AFTER_HI; the default is no setting.
 export const STUCK_AFTER_MIN = 20
 const STUCK_AFTER_LO = 5
 const STUCK_AFTER_HI = 240
@@ -91,14 +91,14 @@ const pairs = (v: unknown): BeadsPair[] | undefined => {
   return out.size ? [...out].map(([repo, beads]) => ({ repo, beads })) : undefined
 }
 
-const GONE_KEYS = ['tray', 'queuePath', 'answerTitle', 'answerTerminalId', 'testTerminalId', 'submit']
+const GONE_KEYS = ['tray', 'queuePath', 'answerTitle', 'answerTerminalId', 'testTerminalId', 'submit', 'workingMark']
 
 /** `input` is what a caller sent; keys it does not name keep their value, a key it names with an empty value is cleared. */
 export function mergeConfig(cur: Config, input: unknown): Config {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const next: Config = { ...cur }
   delete (next as Record<string, unknown>).decideSend // gone 2026-12-19 (every bot gets the decide-now choice): an old stored list is dropped
-  // Gone 2026-12-19: the needs-you adapter left Orbit for its own local plugin, so its old stored keys are dropped.
+  // Gone 2026-12-19: the needs-you adapter left Orbit for its own local plugin, so its old stored keys are dropped. workingMark (the old drawing of working bots) went 2026-12-22.
   for (const k of GONE_KEYS) delete (next as Record<string, unknown>)[k]
   if ('sunRoots' in i) next.sunRoots = roots(i.sunRoots)
   if ('centerLabel' in i) next.centerLabel = text(i.centerLabel)

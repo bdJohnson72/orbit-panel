@@ -2,7 +2,7 @@
 // canvas maker for its sprites, so test/bots-plan.test.ts runs both parts under node against a recording stand-in for a canvas.
 // orbit.js loads this as a classic script (window.OrbitBots); node gets module.exports.
 //
-// A station is a bot with several chats, a satellite one with a single chat. They share one ring outside the bezel, apart from
+// A station is a bot with several chats, a satellite one with a single chat. They share one ring outside the planets' orbits, apart from
 // the planets, and are lilac and steel, so they never read as an agent (cyan) or as needing you (amber).
 //
 // Look (2026-12-12): drawn like the planets, lit from the middle of the sky with a soft shadow side. Each body turns to keep the
@@ -10,14 +10,13 @@
 //   station:   a habitat wheel (a shaded tube with joins and lit windows) on four spokes round a hub, a truss across it with two
 //              solar wings of blue-violet cells, and a docking arm toward the middle with a small ship docked on it.
 //   satellite: a small box with two solar wings on booms, a dish on its outer side, a whip antenna and a beacon light.
-//   working:   the loudest thing a bot does (2026-12-13: the soft halo alone was "entirely too subtle"): a bright lilac ring round
-//              it with two sonar rings rippling out every 2.2 s, a strong halo, the wheel turning, the windows breathing, the beacon.
-//   needs-you: calm (Orbit 1.3): a steady amber ring with a small amber dot on it, at the busy ring's size. No halo, no ripples, no
-//              beacon; it is the same at every moment, so it never pulls the eye the way the old red throb did.
-//              (orbit.js adds a label under a working bot: its name, the state and how long. A bot that needs you has none:
-//              the ring, the edge tab and the drawer say it, concept 2, 2026-12-20.)
-//   idle:      still and dimmed, windows and beacon lit.   paused: grey and dimmer, no lights, no halo.
-//   Reduced motion: the rings are drawn once at fixed sizes and nothing ripples or throbs.
+//   at work:   (2026-12-22; seatOf, seatDraw) an open ring, its opening toward the middle of the sky with a diamond in it for each worker,
+//              and its name; the same diamonds sit by the planet each works on (crewSpots). The wheel turns, the windows breathe, the beacon blinks.
+//   needs-you: calm (Orbit 1.3): a steady amber ring with a small amber dot on it, the same at every moment, so it never pulls the eye
+//              the way the old red throb did. On a bot that also works, it lies outside the open ring. The ring, the star and the
+//              drawer say it waits, concept 2, 2026-12-20.
+//   idle:      still and dimmed, windows and beacon lit.   paused: grey and dimmer, no lights.
+//   Reduced motion: nothing turns, breathes or blinks. Nothing ever moves a bot off its seat.
 // The fixed parts are drawn once into sprites (by kind, state and size); a frame copies three or four sprites and a few lights.
 ;(function (root) {
   'use strict'
@@ -29,18 +28,18 @@
   const SATELLITE_SIZE = 2.8 // world units: the satellite's body half-width; its wings reach about 3x that
   const STATION_MIN_R = 5.5 // a station's wheel radius in world units, from a 2-chat bot ...
   const STATION_MAX_R = 7.4 // ... to a very busy one (ring 159 + 7.4 leaves 1.6 units of the 168 half-width)
-  const OUTSIDE = 7 // the ring sits this far outside the bezel (world units)
+  const OUTSIDE = 7 // the ring sits this far outside the sky's reach (world units)
   const T0 = 300 // orbit period in seconds, slower than the planets (225-280)
   const TV = 60
   const SPIN_S = 60 // a working station's wheel: one turn a minute
   const LIT = [1, 0, 1, 1, 0, 0, 1, 0] // which modules' windows are lit, round the wheel
 
+  const COUNT_FONT = '"Space Grotesk","Avenir Next","Helvetica Neue",system-ui,sans-serif' // as orbit.js SANS
   const GREY = [152, 164, 189]
   const BUSY_MIN_PX = 16 // a busy bot's ring radius floor in px: a satellite is only a few px across, too small to see from a distance
   // A bot's look: need when snapshot.needs names it (the caller passes that in as need; this file never decides who needs the person), else
   // its working, paused or idle state.
   const lookOf = (state, need) => (need ? 'need' : state === 'working' || state === 'paused' ? state : 'idle')
-  const isBusy = (state, need) => !!need || state === 'working'
   const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
   const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a == null ? 1 : Math.max(0, Math.min(1, a))) + ')'
 
@@ -59,7 +58,6 @@
       cell: tone(SK().cell),
       cellHi: tone(SK().cellHi),
       frame: tone(SK().frame),
-      halo: p ? GREY : state === 'need' ? SK().need : SK().working,
       lights: !p
     }
   }
@@ -73,21 +71,17 @@
   // How far a body reaches from its centre, in units of its size: the hover ring and hit test use this.
   const REACH_OF = { station: 1.05, satellite: 1.6 }
 
-  // bots: the snapshot's bot list (already sorted by the worker); reach: the bezel's radius. Returns the one ring and one slot per bot.
+  // bots: the snapshot's bot list (already sorted by the worker); reach: the sky's radius inside their ring. Returns the one ring and one slot per bot.
   // The bots are spread evenly round the ring in list order, so a bot keeps its place while others come and go only by its rank.
-  // homeOf(bot): the body it docks at (Orbit 1.2), or null. A docked bot keeps no seat: the rim's slots go to the unbound bots alone.
-  function planBots(bots, reach, hash, homeOf) {
+  function planBots(bots, reach, hash) {
     const list = Array.isArray(bots) ? bots : []
     if (list.length === 0) return { ring: null, items: [] }
     const r = reach + OUTSIDE
     const h = typeof hash === 'function' ? hash : () => 0
-    const home = typeof homeOf === 'function' ? homeOf : () => null
-    const free = list.filter((b) => !home(b))
-    const items = list.map((b) => {
+    const items = list.map((b, slot) => {
       const kind = b.kind === 'station' ? 'station' : 'satellite'
       const size = sizeOf({ kind, chats: b.chats })
-      const slot = free.indexOf(b)
-      return { id: b.id, kind, size, hit: size * REACH_OF[kind], orbitR: r, slot: Math.max(0, slot), n: Math.max(1, free.length), T: T0 + (h(String(b.id)) % TV) }
+      return { id: b.id, kind, size, hit: size * REACH_OF[kind], orbitR: r, slot, n: list.length, T: T0 + (h(String(b.id)) % TV) }
     })
     return { ring: { r }, items }
   }
@@ -403,21 +397,11 @@
 
   // ------------------------------------------------------------ one body, one frame
 
-  // cased (a bot that works while an item of its own waits): the ring and dot lie on a wider ring of the ground's colour, so they read on the
-  // working halo. The needs-you mark: one steady amber ring and a small dot on it, up and to the right. Nothing in it depends on the clock.
-  function waitRing(g, r0, col, a, cased) {
+  // The needs-you mark: one steady amber ring and a small dot on it, up and to the right. Nothing in it depends on the clock.
+  // at: the dot's angle, when it is not that.
+  function waitRing(g, r0, col, a, at) {
     const dot = Math.max(3, r0 * 0.16)
-    if (cased) {
-      const c = SK().casing
-      g.lineWidth = SK().wait.w + 3
-      g.strokeStyle = g.fillStyle = rgba(c, c[3] * a)
-      g.beginPath()
-      g.arc(0, 0, r0, 0, TAU)
-      g.stroke()
-      g.beginPath()
-      g.arc(r0 * 0.72, -r0 * 0.72, dot + 1.5, 0, TAU)
-      g.fill()
-    }
+    const [dx, dy] = at == null ? [r0 * 0.72, -r0 * 0.72] : [Math.cos(at) * r0, Math.sin(at) * r0]
     g.lineWidth = SK().wait.w
     g.strokeStyle = rgba(col, SK().wait.a * a)
     g.beginPath()
@@ -425,30 +409,23 @@
     g.stroke()
     g.fillStyle = rgba(col, 0.95 * a)
     g.beginPath()
-    g.arc(r0 * 0.72, -r0 * 0.72, dot, 0, TAU)
+    g.arc(dx, dy, dot, 0, TAU)
     g.fill()
   }
 
-  // The working mark: a bright ring at r0, and sonar rings rippling out from it. Plain strokes and fills, no sprite: under reduced
-  // motion (still) the ripples are drawn once at fixed sizes.
-  function busyRings(g, r0, col, t, still, a) {
-    const period = 2.2
-    const reach = SK().ripple
+  // The working mark: a ring open toward ang (the middle of the sky), half its opening either side. Still.
+  function openRing(g, r, half, ang, a) {
+    g.lineCap = 'round'
     g.lineWidth = SK().ring.w
-    g.strokeStyle = rgba(col, SK().ring.a * a)
+    g.strokeStyle = rgba(SK().working, SK().ring.a * a)
     g.beginPath()
-    g.arc(0, 0, r0, 0, TAU)
+    g.arc(0, 0, r, ang + half, ang - half + TAU)
     g.stroke()
-    for (let i = 0; i < 2; i++) {
-      const ph = still ? 0.35 + i * 0.35 : ((t / period) + i / 2) % 1
-      g.lineWidth = 2.4 * (1 - ph * 0.5)
-      g.strokeStyle = rgba(col, Math.pow(1 - ph, 1.4) * SK().rippleA * a)
-      g.beginPath()
-      g.arc(0, 0, r0 * (1 + ph * reach), 0, TAU)
-      g.stroke()
-    }
+    g.lineCap = 'butt'
   }
+  const SIDE = TAU * 0.28 // where the amber dot sits on a bot that also works: to the side of the opening, clear of its diamonds and the panel's edge
 
+  // o.seat (seatOf): what it wears, an open ring with its workers' diamonds while it works. Returns seatDraw's result, for the caller to keep.
   // o: { x, y } screen position; u: px per world unit; kind; state; chats; alpha 0..1 (dimming while a planet is zoomed);
   // pulse 0..1 (the breath); t: seconds (the wheel's turn and the beacon; fixed under reduced motion); light: the angle from the body
   // to the middle of the sky (where the planets' light comes from); still: reduced motion; make(w, h): a new canvas; dpr.
@@ -457,11 +434,12 @@
   function drawBot(g, o) {
     const make = o.make
     const dpr = o.dpr || 1
-    const look = lookOf(o.state, o.need)
+    const look = lookOf(o.seat.busy && o.state === 'idle' ? 'working' : o.state, o.need) // one whose workers run is lit as at work
     const P = palette(look)
-    const a = (o.alpha == null ? 1 : o.alpha) * (look === 'paused' ? SK().paused : look === 'idle' ? SK().idle : 1)
+    const alpha = o.alpha == null ? 1 : o.alpha
+    const a = alpha * (look === 'paused' ? SK().paused : look === 'idle' ? SK().idle : 1)
     const need = look === 'need'
-    const working = o.state === 'working' // also while an item of its own waits: it keeps its halo, ripples and turning wheel
+    const working = o.state === 'working' // also while an item of its own waits: its wheel keeps turning
     const still = !!o.still
     const moving = working && !still // a bot that only waits is still: its body is one sprite, its mark one steady ring
     const t = o.t || 0
@@ -471,32 +449,14 @@
     const station = o.kind === 'station'
     const big = (Number(o.chats) || 0) >= 20
     const modules = big ? 16 : 12
+    const seat = seatDraw(o.kind, size, o.seat, need, o.x, o.y, ang)
     const key = o.kind + '|' + look + '|' + Math.round(size * 2) / 2 + '|' + dpr + '|' + (big ? 'b' : 's')
     g.save()
     g.globalAlpha = a
     g.translate(o.x, o.y)
 
-    if (working) {
-      // a strong halo in the state's colour that breathes (a sprite, scaled and faded each frame)
-      const r0 = Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)) // the busy ring: never smaller than BUSY_MIN_PX, however far out
-      const hr = Math.ceil(r0 * 2.6)
-      const halo = sprite(make, 'halo|' + o.kind + '|' + look + '|' + hr + '|' + dpr, hr * 2, hr * 2, dpr, (x) => {
-        const hg = x.createRadialGradient(0, 0, 0, 0, 0, hr)
-        hg.addColorStop(0, rgba(SK().working, SK().halo[0]))
-        hg.addColorStop(0.35, rgba(SK().working, SK().halo[1]))
-        hg.addColorStop(1, rgba(SK().working, 0))
-        x.fillStyle = hg
-        x.fillRect(-hr, -hr, hr * 2, hr * 2)
-      })
-      const k = 1 + 0.08 * pulse
-      g.globalCompositeOperation = Skies.now.ink ? 'source-over' : 'lighter'
-      g.globalAlpha = a * (0.7 + 0.3 * pulse)
-      g.drawImage(halo.c, -hr * k, -hr * k, hr * 2 * k, hr * 2 * k)
-      g.globalCompositeOperation = 'source-over'
-      g.globalAlpha = a
-      busyRings(g, r0, SK().working, t, still, a)
-    }
-    if (need) waitRing(g, Math.max(BUSY_MIN_PX, size * (station ? 1.25 : 2.1)), SK().need, a, working) // last, so the amber lies on the working light
+    if (o.seat.busy) openRing(g, seat.r, seat.half, ang, alpha)
+    if (need) seat.both ? waitRing(g, seat.both, SK().need, alpha, ang + SIDE) : waitRing(g, seat.r, SK().need, a)
     g.rotate(ang)
 
     if (station) {
@@ -521,70 +481,23 @@
       }
     }
     g.restore()
+    for (const m of seat.marks) drawMark(g, m.x, m.y, m, alpha)
+    return seat
   }
 
 
   // ------------------------------------------------------------ where a bot sits (design concept 2, "Everyone on the rim", 2026-12-20)
-  // A bot's place says what it is doing. Its target, by state:
-  //   bound to a drawn project           -> docked beside that planet, whatever its state (Orbit 1.2).
-  //   needs you                          -> wherever it already is: needing you never moves a bot. The steady amber ring on it says it
-  //                                         waits; the edge tab and the drawer carry the words. With workers out it stays parked with
-  //                                         its cable; otherwise it keeps its rim seat.
-  //   working with live workers          -> parked beside the planet where most of its live workers are, at PARK_SCALE, label on.
-  //   working with no live worker        -> its rim seat, like idle (2026-12-21: a chat-only turn no longer drifts to the ring round
-  //                                         the middle, AROUND_R; orbit.js still places an 'around' bot, for the bad controls only).
-  //   idle or paused                     -> its rim seat at RIM_SCALE, no label (the hover card names it).
-  // Round 3 C (2026-12-16) put a bot that needs you in a clearing in the middle. It was undone on 2026-12-20: six or more piled up
-  // there, and the edge tab and drawer had since become the one needs-you voice (docs/DESIGN.md).
-  // An idle bot whose workers still run is out working too: it parks. Paused wins over everything.
-  // Under full motion a bot glides from one place to the next over GLIDE_S; under reduced motion it jumps.
-  const PARK_SCALE = 1.35
-  const DOCK_SCALE = 0.8 // a docked bot at rest: smaller than a busy one, larger than the rim's quiet fleet
-  const RIM_SCALE = 0.375 // a bot in its rim seat: three quarters of the old half size, so 15 seats fit the rim at 800 px
+  // Every bot has a seat on the rim and stays in it, whatever it does (2026-12-22): what it wears there says what it is doing (seatOf). Until
+  // then a working bot parked beside its planet and a bound one docked at home; docs/DESIGN.md has why that went.
+  const RIM_SCALE = 0.375 // a bot's drawn scale in its seat: 15 seats fit the rim at 800 px
   const RIM_T = T0 // one orbit period for every rim seat, so the seats stay evenly spaced as they turn
-  const GLIDE_S = 2.4
-  const AROUND_R = 27 // the ring round the middle of the sky (world units), inside the first planet orbit (44)
-  const PARK_GAP = 3 // between a parked bot's reach and its planet's edge
-  const PARK_TURNS = 24 // a parked bot's spots round its planet: half a turn in this many steps each way
-  const PARK_STEPS = 4 // when no spot round its planet is clear, it steps outward this many times (each step: its reach)
-  const ASTRO_OUT = 4.5 // an astronaut floats this far outside its planet's edge (world units)
-  const ASTRO_FAN = 0.5 // radians between two astronauts by one planet
-  const live = (a) => a && a.state !== 'done'
-  function liveAstronauts(bot) {
-    return (bot && Array.isArray(bot.astronauts) ? bot.astronauts : []).filter(live)
-  }
-  // home: the body a bound bot docks at (Orbit 1.2, concept 2 "Docked at home"): its first bound project the sky draws, or null. A bound
-  // bot never sits on the rim: it docks beside home whether idle, working, needs you, paused or with workers out (they may be away: a
-  // cable says so).
-  function placeOf(bot, home) {
-    if (home && bot && bot.state === 'paused') return 'docked'
-    if (!bot || bot.state === 'paused') return 'rim'
-    // one that needs you stays at its dock with the needs-you marker on it (picked 2026-12-18)
-    if (home) return 'docked'
-    if (liveAstronauts(bot).length > 0) return 'parked'
-    return 'rim'
-  }
-  // The planet (body id) where the bot has the most live workers; a tie goes to the one listed first.
-  function parkPlanet(bot) {
-    const n = new Map()
-    for (const a of liveAstronauts(bot)) n.set(a.planet, (n.get(a.planet) || 0) + 1)
-    let best = null
-    for (const [k, v] of n) if (best === null || v > n.get(best)) best = k
-    return best
-  }
   // How far a body's drawing reaches from its centre (world units): a station's solar wings end 2.75 wheel radii out along its truss, a
   // satellite's 3.4 body sizes. The label placer keeps names and labels clear of that, not just of the hub.
   function spanOf(kind, size) {
     return size * (kind === 'station' ? 2.75 : 3.4)
   }
-  // How far a bot keeps others off in the middle (world units): its busy ring, which is wider than the body and never under BUSY_MIN_PX
-  // on screen (u: px per world unit; at a narrow panel that floor is what decides), with a margin.
-  function keepOf(kind, size, u) {
-    return Math.max(size * (kind === 'station' ? 1.25 : 2.1), u > 0 ? BUSY_MIN_PX / u : 0) * 1.2
-  }
   // How far a bot's solid drawing reaches from its centre in px (size: its scaled size in world units; u: px per world unit): its wings, or
-  // the ring a working bot (with its line) or one that needs you (with its dot) wears, whichever is wider. The halo and the sonar ripples
-  // are soft light, not part of it. This is the disc the layout pass keeps other things off.
+  // the ring a working bot (with its line) or one that needs you (with its dot) wears, whichever is wider. This is the disc the layout pass keeps other things off.
   function solidReachOf(kind, size, u, look) {
     const wings = spanOf(kind, size) * u
     const r0 = Math.max(BUSY_MIN_PX, size * u * (kind === 'station' ? 1.25 : 2.1))
@@ -592,9 +505,10 @@
   }
   // How far the ring a rim bot wears reaches from its seat in px, for the largest bot there is: the panel keeps this much room round the rim
   // (orbit.js refit), whoever sits there now, so the sky does not change size when a bot starts to wait.
+  // The amber ring of a bot that also works lies outside its open one.
   function rimReachOf(u) {
     const r0 = Math.max(BUSY_MIN_PX, STATION_MAX_R * RIM_SCALE * u * 1.25, SATELLITE_SIZE * RIM_SCALE * u * 2.1)
-    return r0 + Math.max(3, r0 * 0.16) + 1
+    return Math.max(r0 + Math.max(3, r0 * 0.16), r0 + BOTH_OUT + 1.1) + 1
   }
   // The same drawing as a few discs in px, closer than one disc round the wing tips: the hub (the wheel and its docking arm, or the box,
   // dish and whip; or the ring, whichever is wider) and a chain of discs along each solar wing. light: the angle from the bot to the
@@ -610,69 +524,144 @@
     for (const sgn of [-1, 1]) for (const d of station ? [1.6, 2.4] : [1.7, 2.35, 3.0]) out.push({ c: [x + ax * sgn * d * s, y + ay * sgn * d * s, s * (station ? 0.8 : 0.75)] })
     return out
   }
-  // n spots on the ring round the middle of the sky, the first below the middle.
-  function aroundSpots(n, r) {
-    return Array.from({ length: n }, (_, i) => {
-      const a = Math.PI / 2 + (i * TAU) / n
-      return { x: Math.cos(a) * r, y: Math.sin(a) * r }
-    })
+
+  // ------------------------------------------------------------ a working bot in its seat (docs/DESIGN.md, 2026-12-22)
+  // Working is an open ring, open toward the middle, and the bot's name (orbit.js). Each of its workers is a diamond in that opening, and one
+  // beside the planet it works on: agents are round, workers are not. By state (mark kinds):
+  //   working  solid, in the working colour.     stuck   hollow, amber.
+  //   need     solid amber in a steady ring: it waits on you.     failed  red with a cross, a quarter larger.
+  //   count    over MARKS_MAX at one place: one larger diamond with how many, and one each of stuck, need and failed when there is any.
+  const MARKS_MAX = 4
+  const MARK_GAP = 2.5 // px between two marks, and between a mark and the ring's ends
+  const OPEN = 0.5 // half the ring's opening (radians) with no worker out
+  const OPEN_MAX = 1.45 // ... and at most: more than half the ring always stands, so it reads as one; marks that need more sit further in
+  const BOTH_OUT = 7 // px: how far outside its open ring a bot that also waits wears the amber one
+  const ended = (w) => w.state === 'done' || w.state === 'finished'
+  // Every worker of a bot, once: those by a drawn planet, those whose project the sky does not draw, and any the worker only knows by name.
+  function crewOf(bot) {
+    const list = (k) => (bot && Array.isArray(bot[k]) ? bot[k] : [])
+    const out = [...list('astronauts'), ...list('offSky')]
+    const ids = new Set(out.map((w) => w.id))
+    return [...out, ...list('subs').filter((w) => w.kind === 'worker' && !ids.has(w.id))]
   }
-  // How far a bot's drawing reaches from its centre (world units; u: px per world unit, the drawn scale): its wings (spanOf) and, while it
-  // is busy, its halo sprite (drawBot: 2.6 busy-ring radii, breathing up to 1.08 of that). A parked bot keeps all of it on the panel.
-  function drawnReachOf(kind, size, u, busy) {
-    const wings = spanOf(kind, size)
-    if (!busy || !(u > 0)) return wings
-    const r0 = Math.max(BUSY_MIN_PX, size * u * (kind === 'station' ? 1.25 : 2.1))
-    return Math.max(wings, (Math.ceil(r0 * 2.6) * 1.08) / u)
+  // What still goes round a bot as a moon: its own subagents. A worker is a diamond.
+  const moonsIn = (bot) => (bot && Array.isArray(bot.subs) ? bot.subs : []).filter((x) => x.kind !== 'worker')
+  // The marks for a list of kinds (null: no mark, a worker that finished well).
+  function marksFor(kinds) {
+    const all = kinds.filter(Boolean)
+    if (all.length <= MARKS_MAX) return all.map((kind) => ({ kind }))
+    return [{ kind: 'count', n: all.length }, ...['stuck', 'need', 'failed'].filter((k) => all.includes(k)).map((kind) => ({ kind }))]
   }
-  // Where a bot may sit beside a planet { x, y, r } (world units), best first: on its outer side, then ever wider turns either way round
-  // the planet (a 7.5 degree step, so a change of spot reads as a slide, not a jump), then the same again a reach further out, up to
-  // PARK_STEPS times. reach: its scaled hit radius; gap: room between the planet's edge and that reach (PARK_GAP by default; the panel adds
-  // the cable's room). Which one it takes is the layout pass's (layout.js): the first that fits.
-  function parkSpots(p, reach, gap) {
-    const a0 = Math.hypot(p.x, p.y) > 1e-6 ? Math.atan2(p.y, p.x) : -Math.PI / 2
-    const d0 = p.r + reach + (gap > 0 ? gap : PARK_GAP)
-    const out = []
-    for (let k = 0; k <= PARK_STEPS; k++) {
-      const d = d0 + k * reach
-      for (let i = 0; i <= PARK_TURNS; i++) {
-        for (const da of i === 0 ? [0] : i === PARK_TURNS ? [Math.PI] : [(i * Math.PI) / PARK_TURNS, (-i * Math.PI) / PARK_TURNS]) out.push({ x: p.x + Math.cos(a0 + da) * d, y: p.y + Math.sin(a0 + da) * d })
-      }
+  // What a bot in its seat wears. kindOf(worker) is its mark's kind or null (orbit.js markOf). One whose workers or subagents still run is
+  // at work, though its own chat is quiet.
+  function seatOf(bot, kindOf) {
+    const crew = crewOf(bot)
+    const live = crew.filter((w) => !ended(w)).length + moonsIn(bot).filter((x) => x.state === 'working').length
+    const works = !!bot && bot.state === 'working'
+    return { busy: works || live > 0, marks: marksFor(crew.map(kindOf)) }
+  }
+  // A mark at size s (half a plain diamond's height, px): with its own s and r, the disc that holds all of it.
+  function sized(m, s) {
+    if (m.kind === 'count') {
+      const k = s * (m.n > 9 ? 2.5 : 2)
+      return { ...m, s: k, r: k }
     }
-    return out
+    if (m.kind === 'failed') return { ...m, s: s * 1.25, r: s * 1.25 }
+    return { ...m, s, r: m.kind === 'need' ? s + 3.6 : m.kind === 'stuck' ? s + 1.3 : s }
   }
-  // One step of a bot's move. prev: what the last frame kept ({ key, fx, fy, mix, x, y }) or null; key names the place (a change of key
-  // starts a glide from where the bot is drawn now); target: { x, y } this frame. Still (reduced motion) or a first sight jumps.
-  function glide(prev, key, target, dt, still) {
-    if (!prev || still) return { key, fx: target.x, fy: target.y, mix: 1, x: target.x, y: target.y }
-    let fx = prev.fx
-    let fy = prev.fy
-    let mix = prev.mix
-    if (prev.key !== key) {
-      fx = prev.x
-      fy = prev.y
-      mix = 0
-    }
-    mix = Math.min(1, mix + Math.max(0, dt || 0) / GLIDE_S)
-    if (mix >= 1) return { key, fx, fy, mix: 1, x: target.x, y: target.y } // arrived: exactly on its place, as a bot that never moved
-    const e = mix * mix * (3 - 2 * mix)
-    return { key, fx, fy, mix, x: fx + (target.x - fx) * e, y: fy + (target.y - fy) * e }
-  }
-  // k astronauts by a planet { x, y, r }, on the side facing their bot at (bx, by), fanned ASTRO_FAN apart.
-  function fanSpots(p, bx, by, k) {
-    const base = Math.atan2(by - p.y, bx - p.x)
-    const d = p.r + ASTRO_OUT
-    return Array.from({ length: k }, (_, i) => {
-      const a = base + (i - (k - 1) / 2) * ASTRO_FAN
-      return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d }
+  // The marks side by side on an arc of radius R round 0: each with its angle a, and half: how far to either side they and their gap reach.
+  function fan(marks, R) {
+    const turn = (d) => 2 * Math.asin(Math.min(1, d / (2 * R)))
+    let a = 0
+    const out = marks.map((m, i) => {
+      if (i) a += turn(marks[i - 1].r + m.r + MARK_GAP)
+      return { ...m, a }
     })
+    if (!out.length) return { marks: out, half: 0 }
+    const lo = -turn(out[0].r + MARK_GAP)
+    const hi = a + turn(out[out.length - 1].r + MARK_GAP)
+    return { marks: out.map((m) => ({ ...m, a: m.a - (lo + hi) / 2 })), half: (hi - lo) / 2 }
   }
-  // What still orbits a bot as a moon: its subs, less the workers drawn as astronauts (each worker is drawn once).
-  function moonSubs(bot) {
-    const subs = bot && Array.isArray(bot.subs) ? bot.subs : []
-    const ids = new Set((bot && Array.isArray(bot.astronauts) ? bot.astronauts : []).map((a) => a.id))
-    return ids.size ? subs.filter((x) => !ids.has(x.id)) : subs
+  const ringOf = (kind, s) => Math.max(BUSY_MIN_PX, s * (kind === 'station' ? 1.25 : 2.1))
+  // A seated bot's ring and marks at (x, y) px: { r, half, both, marks }, half the ring's opening toward light (the way to the middle).
+  // s: its body's size in px; seat: seatOf.
+  function seatDraw(kind, s, seat, need, x, y, light) {
+    const r = ringOf(kind, s)
+    const marks = seat.marks.map((m) => sized(m, r * 0.3))
+    let R = r
+    let f = fan(marks, R)
+    while (f.half > OPEN_MAX) f = fan(marks, ++R)
+    return { r, half: Math.max(OPEN, Math.min(OPEN_MAX, f.half + 0.08)), both: seat.busy && need ? r + BOTH_OUT : 0, marks: f.marks.map((m) => ({ ...m, x: x + Math.cos(light + m.a) * R, y: y + Math.sin(light + m.a) * R })) }
   }
+  // The same as discs for the layout pass, the hub or its ring first (as solidPartsOf).
+  function seatParts(kind, s, seat, need, x, y, light) {
+    const d = seatDraw(kind, s, seat, need, x, y, light)
+    const [hub, ...wings] = solidPartsOf(kind, s, 1, need ? 'need' : seat.busy ? 'working' : 'idle', x, y, light)
+    return [{ c: [x, y, Math.max(hub.c[2], d.both ? d.both + 1.1 : 0)] }, ...wings, ...d.marks.map((m) => ({ c: [m.x, m.y, m.r] }))]
+  }
+  // How far all of that reaches from the seat in px.
+  function seatReach(kind, s, seat, need) {
+    return Math.max(...seatParts(kind, s, seat, need, 0, 0, 0).map(({ c }) => Math.hypot(c[0], c[1]) + c[2]))
+  }
+  // How far what the bot wears reaches from its seat in px: its ring (the amber one outside it too) and its diamonds. The pointer finds it there.
+  function wornReach(kind, s, seat, need) {
+    const d = seatDraw(kind, s, seat, need, 0, 0, 0)
+    return Math.max(seat.busy || need ? Math.max(d.r, d.both) + 1.3 : 0, ...d.marks.map((m) => Math.hypot(m.x, m.y) + m.r))
+  }
+  // A planet's marks (r: its radius, s: a plain mark's size, px) on its side at angle a (on screen), just outside its edge.
+  const CREW_OUT = 3.5
+  function crewSpots(marks, x, y, r, s, a) {
+    const list = marks.map((m) => sized(m, s))
+    const far = Math.max(...list.map((m) => m.r))
+    return fan(list, r + CREW_OUT + far).marks.map((m) => ({ ...m, x: x + Math.cos(a + m.a) * (r + CREW_OUT + far), y: y + Math.sin(a + m.a) * (r + CREW_OUT + far) }))
+  }
+  const crewReach = (marks, r, s) => r + CREW_OUT + 2 * Math.max(...marks.map((m) => sized(m, s).r))
+  // One mark at (x, y): { kind, s, n }. The cross and the number are the ground's colour, on the mark's own.
+  function drawMark(g, x, y, m, alpha) {
+    const a = alpha == null ? 1 : alpha
+    const col = m.kind === 'failed' ? Skies.now.col.bad : m.kind === 'stuck' || m.kind === 'need' ? SK().need : SK().working
+    const on = Skies.now.col.pill
+    const s = m.s
+    g.beginPath()
+    g.moveTo(x, y - s)
+    g.lineTo(x + s, y)
+    g.lineTo(x, y + s)
+    g.lineTo(x - s, y)
+    g.closePath()
+    if (m.kind === 'stuck') {
+      g.strokeStyle = rgba(col, a)
+      g.lineWidth = 1.8
+      g.stroke()
+      return
+    }
+    g.fillStyle = rgba(col, a)
+    g.fill()
+    if (m.kind === 'need') {
+      g.strokeStyle = rgba(col, a)
+      g.lineWidth = 1.5
+      g.beginPath()
+      g.arc(x, y, s + 2.8, 0, TAU)
+      g.stroke()
+    } else if (m.kind === 'failed') {
+      const k = s * 0.36
+      g.strokeStyle = rgba(on, a)
+      g.lineWidth = 1.5
+      g.beginPath()
+      g.moveTo(x - k, y - k)
+      g.lineTo(x + k, y + k)
+      g.moveTo(x + k, y - k)
+      g.lineTo(x - k, y + k)
+      g.stroke()
+    } else if (m.kind === 'count') {
+      g.font = '700 ' + Math.round(s * (m.n > 9 ? 0.95 : 1.2)) + 'px ' + COUNT_FONT
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillStyle = rgba(on, a)
+      g.fillText(String(m.n), x, y + 0.5)
+      g.textBaseline = 'alphabetic'
+    }
+  }
+
   // The snapshot's worktrees less those an astronaut stands for: a worker drawn as an astronaut is not also a dot on its planet. A plain
   // session no bot started stays. extra: astronauts per planet body id ('p:<id>' or 'sun'), so a planet keeps the size its agents give it.
   function withoutAstronauts(planets, inner, bots) {
@@ -862,7 +851,7 @@
     ctx.restore()
   }
 
-  const api = { DOCK_SCALE, planBots, drawBot, drawAstronaut, placeOf, parkPlanet, liveAstronauts, keepOf, spanOf, drawnReachOf, aroundSpots, parkSpots, solidReachOf, solidPartsOf, rimReachOf, glide, fanSpots, moonSubs, withoutAstronauts, PARK_SCALE, RIM_SCALE, RIM_T, PARK_GAP, PARK_STEPS, GLIDE_S, AROUND_R, ASTRO_OUT, ASTRO_SMALL_PX, sizeOf, palette, isBusy, lookOf, get BEAM() { return SK() }, get IDLE_ALPHA() { return SK().idle }, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
+  const api = { seatOf, crewOf, moonsIn, marksFor, seatParts, seatReach, wornReach, crewSpots, crewReach, drawMark, planBots, drawBot, drawAstronaut, spanOf, solidReachOf, solidPartsOf, rimReachOf, withoutAstronauts, RIM_SCALE, RIM_T, ASTRO_SMALL_PX, sizeOf, palette, lookOf, get BEAM() { return SK() }, get IDLE_ALPHA() { return SK().idle }, clearCache: () => cache.clear(), SATELLITE_SIZE, STATION_MIN_R, STATION_MAX_R, OUTSIDE, SPIN_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitBots = api
 })(typeof window !== 'undefined' ? window : globalThis)

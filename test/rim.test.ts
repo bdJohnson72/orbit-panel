@@ -1,9 +1,9 @@
-// Everyone on the rim (design concept 2, picked 2026-12-20; it reverses round 3 C's clearing). Every unbound bot keeps one seat on
-// the outer rim, evenly spaced, at three quarters of the old rim size and with no label. A bot that needs you stays in its seat and
-// gets the steady amber ring, so nothing moves into the centre and the sky never reshuffles. No needs-you pills anywhere: the edge tab
+// Everyone on the rim (design concept 2, picked 2026-12-20; it reverses round 3 C's clearing). Every bot keeps one seat on
+// the outer rim, evenly spaced, at three quarters of the old rim size. A bot that needs you stays in its seat and
+// gets the steady amber ring, so nothing moves into the centre and the sky never reshuffles. No needs-you pills anywhere: the star
 // and the drawer carry the words. Hovering a bot that needs you shows one card; a click opens its item in the drawer and keeps you in
-// Orbit. A bound bot stays docked; a bot with workers out keeps its cable and gets the ring too. Each rule has a bad control: the same
-// check against a copy of the panel with the rule undone (today's centre pile-up) goes red.
+// Orbit. A bound bot and one with workers out keep their seats too (2026-12-22, test/seats.test.ts). Each rule has a bad control: the same
+// check against a copy of the panel with the rule undone (the old centre pile-up) goes red.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -35,11 +35,11 @@ type Bot = { id: string; where: string; state: string; x: number; y: number; rea
 const bots = (p: Panel): Bot[] =>
   JSON.parse(p.run(`JSON.stringify(S.bodies.filter(b => b.kind === 'bot').map(b => {
     const u = sxOf()
-    const sz = b.botSize * (b.scale || 1)
+    const sz = b.botSize * b.scale
     const wings = OrbitBots.spanOf(b.bot.kind, sz) * u
     const r0 = Math.max(16, sz * u * (b.bot.kind === 'station' ? 1.25 : 2.1))
     const ring = b.bot.state === 'needs-you' ? r0 + Math.max(3, r0 * 0.16) : 0
-    return { id: b.id, where: b.where, state: b.bot.state, x: scrX(b.x), y: scrY(b.y), reach: Math.max(wings, ring), ang: Math.atan2(b.y, b.x), u: b.scale }
+    return { id: b.id, where: Math.abs(Math.hypot(b.x, b.y) - b.orbitR) < 1e-6 ? 'rim' : 'off its seat', state: b.bot.state, x: scrX(b.x), y: scrY(b.y), reach: Math.max(wings, ring), ang: Math.atan2(b.y, b.x), u: b.scale }
   }))`))
 
 const WIDTHS: Array<[number, number]> = [[1920, 1080], [800, 1000]]
@@ -70,12 +70,15 @@ function worstOverlap(frames: Awaited<ReturnType<typeof sweep>>) {
   }
   return { worst, where }
 }
-// every bot not in its rim seat, but Counter (k6), whose worker is out: it stays parked by that planet with its cable
-const offRim = (frames: Awaited<ReturnType<typeof sweep>>) => frames.flatMap((f) => f.bots.filter((b) => b.where !== (b.id === 'bot:k6' ? 'park' : 'rim')).map((b) => `${f.w} px: ${b.id} ${b.state} in ${b.where}`))
+// every bot not in its rim seat
+const offRim = (frames: Awaited<ReturnType<typeof sweep>>) => frames.flatMap((f) => f.bots.filter((b) => b.where !== 'rim').map((b) => `${f.w} px: ${b.id} ${b.state} in ${b.where}`))
 
-// the old rule (round 3 C): a bot that needs you leaves its seat for the middle of the sky (here the ring round the middle, which is
-// what is left of the clearing)
-const CENTRE = edit('bots.js', "    if (liveAstronauts(bot).length > 0) return 'parked'", "    if (bot.state === 'needs-you') return 'around'\n    if (liveAstronauts(bot).length > 0) return 'parked'")
+// the old rules, planted where a bot is put on its seat: one that needs you (round 3 C), or one at work with no workers out, leaves its seat
+// for a small ring round the middle of the sky
+const SEAT = '    b.x = Math.cos(ang) * b.orbitR\n    b.y = Math.sin(ang) * b.orbitR\n'
+const middle = (state: string) => edit('orbit.js', SEAT, `    const R = b.bot.state === '${state}' ? 27 : b.orbitR\n    b.x = Math.cos(ang) * R\n    b.y = Math.sin(ang) * R\n`)
+const CENTRE = middle('needs-you')
+const AROUND = middle('working')
 
 test('15 unbound bots, 10 needing you: every one keeps its rim seat at 1920 and at 800, at every clock; none goes to the centre', async () => {
   const frames = await sweep(10)
@@ -89,13 +92,13 @@ test('15 unbound bots, 10 needing you: no two bots overlap at 1920 or at 800, at
   assert.equal(o.worst, 0, `overlap ${o.worst.toFixed(1)} px at ${o.where}`)
 })
 
-test('bad control: today\'s centre (needs you -> the clearing) takes 10 bots off the rim and piles them up in the middle', async () => {
+test('bad control: the old centre (needs you -> the clearing) takes 10 bots off the rim and piles them up in the middle', async () => {
   const frames = await sweep(10, CENTRE)
-  assert.ok(offRim(frames).length > 0)
+  assert.ok(offRim(frames).filter((x) => !x.includes('bot:k6')).length > 0)
   assert.ok(worstOverlap(frames).worst > 0, 'the centre pile-up overlaps')
 })
 
-test('bad control: rim bots that each keep their own orbit period (today) drift into each other', async () => {
+test('bad control: rim bots that each keep their own orbit period drift into each other', async () => {
   const frames = await sweep(10, edit('orbit.js', 'T: OrbitBots.RIM_T,', 'T: it.T,'))
   assert.ok(worstOverlap(frames).worst > 0)
 })
@@ -109,15 +112,15 @@ test('evenly spaced: 15 seats one fifteenth of a turn apart, and the same seats 
       p.frame(300)
       spots.push(bots(p))
     }
-    // every rim bot sits a whole number of fifteenths of a turn from the first (Counter's seat is empty while it is parked)
+    // every rim bot sits a whole number of fifteenths of a turn from the first (Counter's too, with its worker out)
     const rim = spots[1].filter((b) => b.where === 'rim')
-    assert.equal(rim.length, 14)
+    assert.equal(rim.length, 15)
     const step = (2 * Math.PI) / 15
     for (const b of rim) {
       const k = (b.ang - rim[0].ang) / step
       assert.ok(Math.abs(k - Math.round(k)) < 1e-6, `${w} px: ${b.id} is ${k} seats from the first`)
     }
-    assert.equal(new Set(rim.map((b) => Math.round((((b.ang - rim[0].ang) / step) % 15) + 15) % 15)).size, 14, 'one bot per seat')
+    assert.equal(new Set(rim.map((b) => Math.round((((b.ang - rim[0].ang) / step) % 15) + 15) % 15)).size, 15, 'one bot per seat')
     for (const b of spots[1]) {
       const a = spots[0].find((x) => x.id === b.id)!
       assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6, `${w} px: ${b.id} moved ${Math.hypot(a.x - b.x, a.y - b.y)} px when it came to need you`)
@@ -125,7 +128,7 @@ test('evenly spaced: 15 seats one fifteenth of a turn apart, and the same seats 
   }
 })
 
-test('bad control: with today\'s centre, a bot that comes to need you leaves its seat', async () => {
+test('bad control: with the old centre, a bot that comes to need you leaves its seat', async () => {
   const p0 = await loadPanel({ w: 800, h: 1000, now: NOW, mutate: CENTRE })
   await p0.snap(fifteen(0))
   p0.frame(300)
@@ -137,38 +140,15 @@ test('bad control: with today\'s centre, a bot that comes to need you leaves its
   assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 50)
 })
 
-test('no needs-you pills: a bot that needs you has no label; the one with a worker out stays parked with its cable, its "1 worker out" label and the ring', async () => {
-  const p = await loadPanel({ w: 1920, h: 1080, now: NOW })
-  await p.snap(fifteen(10))
-  p.run(`(() => { const real = OrbitBots.drawBot; globalThis.__st = {}; OrbitBots.drawBot = (g, o) => (globalThis.__st[Math.round(o.x) + ',' + Math.round(o.y)] = o.state, real(g, o)) })()`)
-  p.frame(40)
-  const labs: Array<[string, string]> = JSON.parse(p.run(`JSON.stringify([...S.botLabs.entries()].map(([id, L]) => [id, L.txt]))`))
-  assert.ok(!labs.some(([, t]) => /needs you/.test(t)), JSON.stringify(labs))
-  assert.deepEqual(labs, [['bot:k6', 'Counter · 1 worker out']])
-  assert.deepEqual(JSON.parse(p.run(`JSON.stringify(S.cables.map(c => c.bot))`)), ['k6'])
-  const q = bots(p).find((b) => b.id === 'bot:k6')!
-  assert.equal(q.where, 'park')
-  assert.equal(p.run(`__st[${JSON.stringify(Math.round(q.x) + ',' + Math.round(q.y))}]`), 'needs-you', 'drawn with the amber ring')
-})
-
-test('bad control: a label for every busy bot (today) puts a needs-you pill on the sky', async () => {
-  const busy = edit('orbit.js', "const busy = b.bot.state === 'working'\n", "const busy = b.bot.state === 'working' || b.bot.state === 'needs-you'\n")
-  const words = edit('orbit.js', "head + ' · working'", "head + ' · ' + (b.bot.state === 'needs-you' ? 'needs you' : 'working')")
-  const p = await loadPanel({ w: 1920, h: 1080, now: NOW, mutate: (n, src) => words(n, busy(n, src)) })
-  await p.snap(fifteen(10))
-  p.frame(40)
-  assert.ok(p.run(`[...S.botLabs.values()].some(L => /needs you/.test(L.txt))`))
-})
-
-test('a bound bot that needs you stays docked by its planet, with no pill: its plain name and the amber ring', async () => {
-  const s = fifteen(10)
-  s.bots[0].projects = [{ id: 'p-4', name: 'Notes', planet: 'p:p-4' }]
-  const p = await loadPanel({ w: 1920, h: 1080, now: NOW })
-  await p.snap(s)
-  p.frame(40)
-  assert.equal(bots(p).find((b) => b.id === 'bot:k0')!.where, 'dock')
-  assert.equal(p.run(`S.botLabs.get('bot:k0').txt`), 'Lead')
-  assert.equal(p.run(`S.botLabs.get('bot:k0').plain`), true)
+test('no needs-you labels: of 15 bots, 10 waiting, the one with a worker out has a label, its name (control: a label for every bot puts them on the sky)', async () => {
+  const labels = async (mutate?: Mutate) => {
+    const p = await loadPanel({ w: 1920, h: 1080, now: NOW, mutate })
+    await p.snap(fifteen(10))
+    p.frame(40)
+    return JSON.parse(p.run(`JSON.stringify([...S.botLabs.entries()].map(([id, L]) => [id, L.txt]))`))
+  }
+  assert.deepEqual(await labels(), [['bot:k6', 'Counter']])
+  assert.equal((await labels(edit('orbit.js', '  if (!S.seats.get(b.id).busy) return null\n', ''))).length, 15)
 })
 
 // ---------------------------------------------------------------- the card and the click
@@ -228,9 +208,7 @@ test('a click on an idle bot (no item in the drawer) still opens its chat, as be
   assert.deepEqual(p.posted.filter(([n]) => n === 'orbit.bot.open').map(([, d]) => (d as any).id), ['k12'])
 })
 
-// A working bot with no workers out keeps its rim seat too (2026-12-21): a chat-only turn used to drift it to the small ring round the
-// middle (AROUND_R). Only workers out (parked) or a home (docked) take a bot off the rim. Its bad control is that old rule.
-const AROUND = edit('bots.js', "    if (liveAstronauts(bot).length > 0) return 'parked'\n    return 'rim'", "    if (liveAstronauts(bot).length > 0) return 'parked'\n    if (bot.state === 'working') return 'around'\n    return 'rim'")
+// A working bot with no workers out keeps its rim seat too (2026-12-21): a chat-only turn used to drift it to a small ring round the middle.
 /** fifteen(0) with the first `n` bots working in their own chat, no workers out. */
 function working(n: number) {
   const s = fifteen(0)
@@ -264,6 +242,6 @@ test('bad control: with the old rule (working, no workers -> round the middle), 
   const busy = await seats(working(3), AROUND)
   const a = idle.find((b) => b.id === 'bot:k0')!
   const b = busy.find((b) => b.id === 'bot:k0')!
-  assert.equal(b.where, 'around')
+  assert.notEqual(b.where, 'rim')
   assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 50)
 })

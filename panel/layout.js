@@ -5,30 +5,36 @@
 // the edge and off each other, the hover card flipped and clamped, ...), and every new pair collided once before it got its own rule.
 // Now there is one test, fits(): a shape is inside the panel and lands on nothing placed before it. Everything goes through it.
 //
-// solve({ panel, fixed, items }) -> Map id -> { x, y, shown, clear, parts, short, far }
+// solve({ panel, fixed, items }) -> Map id -> { x, y, shown, clear, parts, far }
 //   panel   [l, t, r, b] in px: what every item keeps inside (less its own edge margin); null: no edge (a zoomed sky crops on purpose)
-//   fixed   shapes whose place is given (planets on their orbits, the sun, rim seats, the edge tab): items keep off them
+//   fixed   shapes whose place is given (planets on their orbits, the star or sun, rim seats): items keep off them
 //   items   by rank (then the one with least room first, then as given); each takes the first of its spots that fits, and is then in
 //           the way of every item after it:
 //     rank        a lower rank is placed first (0)
-//     id, owner   owner: shapes of one owner never block each other (a bot and its cable's badge)
+//     id, owner   owner: shapes of one owner never block each other (a bot and its label)
 //     spots       [[x, y], ...] where it may go, best first (px, at the start of the step)
 //     more        optional: further spots, tried only when none of spots fits (they do not count as its room)
 //     parts(x, y) its shapes at that spot: [{ c: [x, y, r] }] discs and [{ b: [l, t, r, b] }] boxes
-//     reach(x, y) optional: the shapes that must stay inside the panel, when they are not its parts (a working bot's halo)
 //     v           [dx, dy]: how far its anchor moves over the step. Every shape is checked over the band it sweeps relative to each other
 //                 shape, so a placement that fits at the start of a step fits at every frame of it.
 //     edge        px it keeps inside the panel's edge (0)
 //     gap         px it keeps off other shapes (0)
+//     roomy       { of, px: [most, ..., least], good }: of the spots that fit, one that also keeps the most of these px off every shape of
+//                 another group goes first; of: its own group (a planet's, its dots' and its diamonds' shapes carry it as group), which it
+//                 may sit close to
+//                 good: the step of px at which it stays where it is, whatever else is free (0), and the room a new spot should still have
+//                 LASTS seconds on
+//     was         optional: [x, y], the spot it had a moment ago. It keeps it while it still fits, and with roomy until another has clearly more
+//                 room (roomy.good, BETTER): a label that takes the best spot of every moment hops to and fro. Without roomy, one more
+//                 than CLOSE px from what it is near looks for its nearest spot again.
+//     left        optional, with roomy: [x, y], the spot it left a moment ago; it goes back there only when no other spot fits
 //     label       true for text and cards: shapes with only: 'labels' (an agent's dot) block these and nothing else
+//     last        true: placed once every item before it has settled, so it never moves one (a finished list's star)
 //     optional    when no spot fits it is not shown (an idle planet's name); otherwise it takes the spot that lands least
-//     near        { of, px }: it reads as belonging to the shapes in of while the gap to the nearest of them is px or less
+//     near        { of, px }: it reads as belonging to the shapes in of while the gap to the nearest of them is px or less. A result past
+//                 that says far: true (the panel joins it to its anchor with a thin line)
 //                 near.from [x, y, r], optional: the disc the thin line leaves when the item lands further; the line keeps off every shape
 //                 marked dot too.
-//     short       { spots, parts, near }: a smaller form, for when the full one lands further than near. Every such item is placed again in
-//                 its short form, before the others of its rank (it needs the near spot most), and the result says short: true. A result
-//                 held: it starts short (it was, a moment ago). needed: true in a result that was shortened by this run. A result
-//                 still past near says far: true (the panel joins it to its anchor with a thin line).
 // A shape: { c } or { b }, with v, owner and only as above. weight (1): how bad it is to land on it when no spot fits, so an amber or red
 // dot is the last thing covered and a plain one the first. dot: true: an agent's dot, which a thin line may not cross either. A spot that crosses the panel's edge is also tried pulled back inside it, so
 // nothing needs a clamp of its own.
@@ -76,7 +82,8 @@
   // The one test: how far a shape (moving by v over the step, grown by gap) lands on the shapes placed so far, each moving by its own v;
   // 0: clear. (swept and grow, inline: this runs for every spot of every item)
   // A cheap first look: the boxes the two shapes sweep on their own (q.bx, kept when it was placed) do not meet, so they never do.
-  function landsOn(part, v, gap, owner, label, placed) {
+  function landsOn(part, v, gap, owner, label, placed, group, steps) {
+    const n = steps || 1
     const pb = boxOf(part)
     const l = Math.min(pb[0], pb[0] + v[0]) - gap
     const t = Math.min(pb[1], pb[1] + v[1]) - gap
@@ -84,11 +91,11 @@
     const btm = Math.max(pb[3], pb[3] + v[1]) + gap
     let hit = 0
     for (const q of placed) {
-      if (q.owner === owner || (q.only === 'labels' && !label)) continue
+      if (q.owner === owner || (q.only === 'labels' && !label) || (group && q.group === group)) continue
       const k = q.bx
-      if (l >= k[2] || r <= k[0] || t >= k[3] || btm <= k[1]) continue
-      const dx = v[0] - q.v[0]
-      const dy = v[1] - q.v[1]
+      if (n === 1 && (l >= k[2] || r <= k[0] || t >= k[3] || btm <= k[1])) continue
+      const dx = (v[0] - q.v[0]) * n
+      const dy = (v[1] - q.v[1]) * n
       let d
       if (part.c) d = discOn(part.c[0] + dx / 2, part.c[1] + dy / 2, part.c[2] + gap + len(dx, dy) / 2, q)
       else {
@@ -135,34 +142,93 @@
   const gapOf = (a, b) => Math.min(...a.flatMap((p) => b.map((q) => -depth(p, q))))
   const isFar = (it, r) => !!it.near && r.shown && gapOf(r.parts, it.near.of) > it.near.px
 
-  // One placement, then again for as long as a label with a shorter form sits too far from its anchor: each round shortens every such label
-  // at once and never lengthens one, so it ends (two rounds in practice, SHORT_ROUNDS at most).
-  const SHORT_ROUNDS = 4
   function solve(input) {
-    const shorten = (it) => ({ ...it, ...it.short, short: null, first: true, wasShort: true })
-    let items = (input.items || []).map((it) => (it.held && it.short ? shorten(it) : it))
+    let items = input.items || []
     let out = place(input, items)
-    for (let i = 0; i < SHORT_ROUNDS; i++) {
-      let again = false
-      const next = items.map((it) => {
-        if (!it.short || (!isFar(it, out.get(it.id)) && out.get(it.id).clear)) return it
-        again = true
-        return { ...shorten(it), needed: true }
-      })
-      if (!again) break
-      items = next
-      out = place(input, items)
-    }
     // An item that must show and still lands on something (a busy planet's name in a crowded sidebar) goes before the rest, once; that
     // placement stands only when it lands on less (by weight), so nothing moves where everything already fits.
-    const stuck = (o) => items.reduce((n, it) => n + (it.optional ? 0 : o.get(it.id).cost), 0)
-    if (stuck(out) > 0) {
-      const bumped = items.map((it) => (it.optional || out.get(it.id).clear ? it : { ...it, rank: -1 }))
-      const retry = place(input, bumped)
-      if (stuck(retry) < stuck(out)) out = retry
+    const stuck = (its, o) => its.reduce((n, it) => n + (it.optional ? 0 : o.get(it.id).cost), 0)
+    if (stuck(items, out) > 0) {
+      const its = items.map((it) => (it.optional || out.get(it.id).clear ? it : { ...it, rank: -1 }))
+      const retry = place(input, its)
+      if (stuck(its, retry) < stuck(items, out)) (items = its), (out = retry)
     }
-    for (const it of items) Object.assign(out.get(it.id), { short: !!it.wasShort, needed: !!it.needed, far: isFar(it, out.get(it.id)) })
+    for (const it of items) out.get(it.id).far = isFar(it, out.get(it.id))
     return out
+  }
+
+  // a placed item's part, as something in the way of the next ones
+  const laid = (it, p) => withBox({ ...p, v: it.v || [0, 0], owner: it.owner == null ? it.id : it.owner, group: it.roomy ? it.roomy.of : it.group, id: it.id })
+  // How far [x, y] must move for the item's shapes to be back inside the panel over the step: [dx, dy].
+  function pullIn(it, x, y, panel) {
+    if (!panel) return [0, 0]
+    const e = it.edge || 0
+    const bx = sweptBox(it.parts(x, y), it.v || [0, 0])
+    const l = panel[0] + e - bx[0]
+    const r = bx[2] - (panel[2] - e)
+    const t = panel[1] + e - bx[1]
+    const b = bx[3] - (panel[3] - e)
+    return [l > 0 ? l : r > 0 ? -Math.min(r, Math.max(0, -l)) : 0, t > 0 ? t : b > 0 ? -Math.min(b, Math.max(0, -t)) : 0]
+  }
+  // The spot an item had, slid along the panel's edge when it now crosses it, if it fits there and reads as its own; else null.
+  function kept(it, panel, placed) {
+    if (!it.was) return null
+    const [dx, dy] = pullIn(it, it.was[0], it.was[1], panel)
+    const at = [it.was[0] + dx, it.was[1] + dy]
+    const parts = it.parts(at[0], at[1])
+    if (outBy(sweptBox(it.parts(at[0], at[1]), it.v || [0, 0]), panel, it.edge || 0) > 1e-6 || (it.near && gapOf(parts, it.near.of) > it.near.px)) return null
+    return parts.every((p) => landsOn(p, it.v || [0, 0], it.gap || 0, it.owner == null ? it.id : it.owner, !!it.label, placed) <= 0) ? at : null
+  }
+  const loose = (it, parts) => !!it.near && gapOf(parts, it.near.of) > CLOSE
+  // Of the spots that fit, the first with the most room to its neighbours, in the item's own steps: { at, step (0: all it asked for) }, or
+  // null when no spot fits, or none has even the last step's.
+  // Kept where it was (it.was) until a spot is clearly better, and then nothing else is looked at, which is most of the time.
+  const LASTS = 25 // seconds a new spot should stay good, as things move now
+  const CLOSE = 10 // px from what it belongs to that still looks beside it (was)
+  const SAME = 6 // px between two spots that look like one
+  const BETTER = 2 // steps more room another spot must have, for one that is short of that
+  function roomiest(it, tries, panel, placed) {
+    if (!it.left) return pick(it, tries, panel, placed)
+    const near = (p) => len(p[0] - it.left[0], p[1] - it.left[1]) < SAME
+    return pick(it, tries.filter((p) => !near(p)), panel, placed) || pick(it, tries.filter(near), panel, placed)
+  }
+  function pick(it, tries, panel, placed) {
+    const good = it.roomy.good || 0
+    const v = it.v || [0, 0]
+    const owner = it.owner == null ? it.id : it.owner
+    const clear = (parts, px, group) => parts.every((p) => landsOn(p, v, px, owner, !!it.label, placed, group) <= 0)
+    const inside = (at) => outBy(sweptBox(it.parts(at[0], at[1]), v), panel, it.edge || 0) <= 0
+    const fits = (at, parts) => inside(at) && !(it.near && gapOf(parts, it.near.of) > it.near.px) && clear(parts, it.gap || 0)
+    let held = null
+    let last = it.roomy.px.length // the steps worth looking at
+    // first of all a spot with good room now that still has it LASTS seconds on, as things move now, so it need not move again soon
+    const lasts = (parts) => parts.every((p) => landsOn(p, v, it.roomy.px[good], owner, !!it.label, placed, it.roomy.of, LASTS) <= 0)
+    const was = kept(it, panel, placed)
+    if (was) {
+      const parts = it.parts(was[0], was[1])
+      const step = it.roomy.px.findIndex((px) => clear(parts, px, it.roomy.of))
+      held = { at: was, step: step < 0 ? last : step, held: true }
+      last = held.step <= good ? 0 : held.step - BETTER + 1
+      if (last <= 0) return held
+    }
+    let first = null
+    const fit = []
+    for (const at of tries) {
+      const parts = it.parts(at[0], at[1])
+      if (!fits(at, parts)) continue
+      if (lasts(parts)) {
+        const step = it.roomy.px.findIndex((px) => clear(parts, px, it.roomy.of))
+        if (step < last) return { at, step }
+      }
+      if (!first && clear(parts, it.roomy.px[0], it.roomy.of)) first = { at, step: 0 }
+      fit.push({ at, parts })
+    }
+    if (first) return first
+    for (let step = 1; step < last; step++) {
+      const f = fit.find((q) => clear(q.parts, it.roomy.px[step], it.roomy.of))
+      if (f) return { at: f.at, step }
+    }
+    return held
   }
 
   function place(input, items) {
@@ -171,41 +237,67 @@
     const out = new Map()
     // by rank; within a rank the item with the fewest spots that fit (against the fixed shapes alone) goes first, so one with room to
     // spare does not take the only spot another had
+    // one that can stay where it was goes before those: nobody takes its spot
     const room = (it) => {
+      if (kept(it, panel, placed)) return -1
       let n = 0
       for (const [x, y] of it.spots) {
         if (n >= ROOM_CAP) break
-        if (outBy(sweptBox((it.reach || it.parts)(x, y), it.v || [0, 0]), panel, it.edge || 0) > 0) continue
+        if (outBy(sweptBox(it.parts(x, y), it.v || [0, 0]), panel, it.edge || 0) > 0) continue
         if (it.parts(x, y).every((p) => landsOn(p, it.v || [0, 0], it.gap || 0, it.owner == null ? it.id : it.owner, !!it.label, placed) <= 0)) n++
       }
       return n
     }
-    const order = items.map((it, i) => ({ it, i, rank: it.rank || 0, first: it.first ? 0 : 1, room: room(it) })).sort((a, b) => a.rank - b.rank || a.first - b.first || a.room - b.room || a.i - b.i)
+    const order = items.map((it, i) => ({ it, i, rank: it.rank || 0, room: room(it) })).sort((a, b) => a.rank - b.rank || a.room - b.room || a.i - b.i)
+    const again = []
+    // One placed early may sit where a later one then had to squeeze in beside it. So with all of them down, each short of its room looks
+    // again: alone, then with one neighbour also free to move, kept when the worse off of the two is better off (clearly, when that moves a
+    // neighbour that could have stayed).
+    const put = (a, b) => {
+      const parts = a.it.parts(b.at[0], b.at[1])
+      a.step = b.step
+      a.held = !!b.held
+      out.set(a.it.id, { x: b.at[0], y: b.at[1], shown: true, clear: true, cost: 0, parts })
+      return parts.map((p) => laid(a.it, p))
+    }
+    const lookAgain = () => {
+      for (const a of again) {
+        for (const b of [null, ...again]) {
+          if (a.step <= (a.held ? a.it.roomy.good || 0 : 0)) break
+          if (a === b) continue
+          const others = placed.filter((q) => q.id !== a.it.id && (!b || q.id !== b.it.id))
+          const first = roomiest(a.it, a.tries, panel, others)
+          if (!first || first.step >= a.step) continue
+          const with1 = [...others, ...a.it.parts(first.at[0], first.at[1]).map((p) => laid(a.it, p))]
+          const second = b && roomiest(b.it, b.tries, panel, with1)
+          if (b && (!second || Math.max(first.step, second.step) > Math.max(a.step, b.step) - (b.held && !second.held ? BETTER : 1))) continue
+          placed.splice(0, placed.length, ...others, ...put(a, first), ...(b ? put(b, second) : []))
+        }
+      }
+      again.length = 0
+    }
     for (const { it } of order) {
+      if (it.last) lookAgain()
       const v = it.v || [0, 0]
       const owner = it.owner == null ? it.id : it.owner
       const e = it.edge || 0
-      const reach = it.reach || it.parts
       // its spots, then each one that crosses the edge pulled back inside the panel
       const tries = [...it.spots]
       if (panel) {
         for (const [x, y] of it.spots) {
-          const bx = sweptBox(reach(x, y), v)
-          const l = panel[0] + e - bx[0]
-          const r = bx[2] - (panel[2] - e)
-          const t = panel[1] + e - bx[1]
-          const b = bx[3] - (panel[3] - e)
-          const dx = l > 0 ? l : r > 0 ? -Math.min(r, Math.max(0, -l)) : 0
-          const dy = t > 0 ? t : b > 0 ? -Math.min(b, Math.max(0, -t)) : 0
+          const [dx, dy] = pullIn(it, x, y, panel)
           if (dx || dy) tries.push([x + dx, y + dy])
         }
       }
       if (it.more) tries.push(...it.more)
       let best = null
       let bestCost = Infinity
-      for (const s of tries) {
+      const roomy = it.roomy && roomiest(it, tries, panel, placed)
+      let was = !it.roomy && kept(it, panel, placed)
+      if (was && loose(it, it.parts(was[0], was[1]))) was = null // it looks for the nearest again
+      for (const s of roomy ? [roomy.at] : was ? [was, ...tries] : tries) {
         const parts = it.parts(s[0], s[1])
-        const o = outBy(sweptBox(reach(s[0], s[1]), v), panel, e)
+        const o = outBy(sweptBox(parts, v), panel, e)
         let hit = 0
         for (const p of parts) hit += landsOn(p, v, it.gap || 0, owner, !!it.label, placed)
         if (it.near && it.near.from && gapOf(parts, it.near.of) > it.near.px) hit += lineOn(lead(it.near.from, boxOf(parts[0])), v, 1, placed)
@@ -219,9 +311,11 @@
         continue
       }
       const parts = it.parts(best[0], best[1])
-      for (const p of parts) placed.push(withBox({ ...p, v, owner }))
+      for (const p of parts) placed.push(laid(it, p))
       out.set(it.id, { x: best[0], y: best[1], shown: true, clear, cost: bestCost, parts })
+      if (it.roomy && clear) again.push({ it, tries, step: roomy ? roomy.step : Infinity, held: !!roomy && !!roomy.held })
     }
+    lookAgain()
     return out
   }
 

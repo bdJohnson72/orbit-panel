@@ -270,8 +270,7 @@ export function accountNames(stdout: string): Map<string, string> {
 /** Claude Code's folder name for a working directory: every character that is not a letter or digit becomes '-'. */
 export const projectDirOf = (path: string): string => path.replace(/[^A-Za-z0-9]/g, '-')
 /** When anything last wrote a Claude Code transcript for this working directory: the newest mtime of the .jsonl files directly in its
- * project folder under each root (a listing and a stat of each, never a read); null when there is none. For a bot's worker (the slack
- * cable): a chat worker's Orca session id names no transcript, but its worktree's project folder holds it. */
+ * project folder under each root (a listing and a stat of each, never a read); null when there is none. For a bot's worker: a chat worker's Orca session id names no transcript, but its worktree's project folder holds it. */
 export async function folderActiveAt(path: string, rootsIn?: string[]): Promise<number | null> {
   if (!path) return null
   let best: number | null = null

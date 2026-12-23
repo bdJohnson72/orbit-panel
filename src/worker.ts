@@ -20,6 +20,8 @@ import { openFinishes } from './finishes.ts'
 import type { SeenAgent } from './finishes.ts'
 import { openHistory } from './history.ts'
 import type { HistorySummary, Ref } from './history.ts'
+import { openOrbits } from './orbits.ts'
+import type { OrbitOrder } from './orbits.ts'
 import { AWAY_LOG_MS, AWAY_MS, awayLines, changes, rowsOf } from './away.ts'
 import type { AwayCard, AwayEvent, AwayRow } from './away.ts'
 import type { Sub } from './subagents.ts'
@@ -79,6 +81,7 @@ type OrbitSnapshot = {
   sunAgent: OrbitAgent | null // the agent that lights the sun, when there is one
   inner: OrbitMoon[] // the sun project's worktrees: inner moons around the sun
   planets: OrbitPlanet[]
+  orbits: OrbitOrder // today's order of the projects, most used first (src/orbits.ts): which orbit each planet is on
   bots: BotBody[] // Orca bots (the `bots` setting): stations and satellites on their own ring; empty when the setting is off or the CLI is not there
   needs: Need[] // who waits on the person, decided once (src/needs.ts): every reader counts and colours from this alone
   notes: string[] // truncation and other honest caveats
@@ -200,7 +203,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // Dev only (orbit.config.set {previewBots: {"<bot name>": "working" | "needs-you"}}): shows those bots in that state, started four
   // minutes ago, to shoot the look while no bot is in it. Never set outside a screenshot.
   // An entry with workers ({ state, workers: n, project }) also gives that bot n fake working astronauts by that project's planet (by name;
-  // empty or unknown: the first planet with agents, else the first planet), so one shot shows a parked bot with its workers.
+  // empty or unknown: the first planet with agents, else the first planet), so one shot shows a bot at work with its workers.
   function padded(s0: OrbitSnapshot): OrbitSnapshot {
     const pb = config.previewBots
     const t = Date.now()
@@ -267,6 +270,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   // Fed by every build (the agents listed as done) and every bot poll (the workers' links), panel open or not. A build never waits for it,
   // and it never throws: with a store that fails, the sky is as it was.
   const history = openHistory(orca.storage, { now: clock, log: (m) => orca.log(m) })
+  const orbits = openOrbits(orca.storage, history, { now: clock, log: (m) => orca.log(m) })
   const historyNow = (): HistorySummary | null => {
     const h = history.summary()
     return h.total || h.note ? h : null
@@ -631,6 +635,12 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     orca.panels.post('orbit.clock', { t } as never)
     return { t } as never
   })
+  // Development only: fast draws the sky as often as before 2026-12-22, so what the slow pace saves can be measured in one running panel.
+  orca.panels.handle('orbit.pace.set', async (input: any) => {
+    const fast = input?.fast === true
+    orca.panels.post('orbit.pace', { fast } as never)
+    return { fast } as never
+  })
   // Holds the hover card open on a body (a screenshot: `orca plugin shot` cannot hover an html panel). Kept in storage so a panel the shot
   // opens fresh gets it; { hold: null } lets go. hold: { id?, name?, x?: number | 'rail', y?: number }.
   orca.panels.handle('orbit.hover.set', async (input: any) => {
@@ -918,7 +928,9 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       if (pf) planets.set(p.id, { id: pf.id, name: pf.name, moons: [], live: false })
     }
     if (outside > 0) notes.push(`${outside} ${outside === 1 ? 'agent' : 'agents'} outside any project`)
-    const all = [...planets.values()]
+    const all = [...planets.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    const lastActive = new Map<string, number>()
+    for (const w of workspaces) if (w.projectId) lastActive.set(w.projectId, Math.max(lastActive.get(w.projectId) ?? 0, w.status?.lastActivityAt ?? 0))
     const sun: SunInfo = {
       mode: center.kind,
       label: sunLabel(center, { projectName: sunProject?.name ?? null, running: !!sunAgent, override: config.centerLabel }),
@@ -929,7 +941,8 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
       sun,
       sunAgent,
       inner,
-      planets: all.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+      planets: all,
+      orbits: await orbits.today(all.map((p) => ({ id: p.id, name: p.name, activeAt: lastActive.get(p.id) ?? 0 }))),
       bots,
       needs: waitingOn(needs, decide.items),
       notes,
@@ -1053,7 +1066,7 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
   })
   // The panel reports its own real frame time now and then; it lands in `orca plugin logs`.
   orca.panels.handle('orbit.perf', async (input: any) => {
-    orca.log(`panel frame time: mean ${Number(input?.mean).toFixed(2)} ms (planet surfaces ${Number(input?.ball).toFixed(2)} ms), p95 ${Number(input?.p95).toFixed(2)} ms over ${input?.frames} frames, canvas ${input?.w}x${input?.h} at ${input?.dpr}x, reduced motion ${input?.reduced}`)
+    orca.log(`panel frame time: mean ${Number(input?.mean).toFixed(2)} ms (planet surfaces ${Number(input?.ball).toFixed(2)} ms), p95 ${Number(input?.p95).toFixed(2)} ms over ${input?.frames} frames, drawn ${Number(input?.rate).toFixed(1)} times a second, canvas ${input?.w}x${input?.h} at ${input?.dpr}x, reduced motion ${input?.reduced}`)
     return { ok: true } as never
   })
   orca.panels.handle('orbit.motion.get', async () => ({ motion: ((await orca.storage.get('motion')) as string | null) ?? 'auto' }) as never)

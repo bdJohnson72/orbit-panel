@@ -20,10 +20,10 @@ export function botLabels(p: Panel): Lab[] {
   for (const b of p.run(`S.bodies.filter((b) => b.kind === 'bot' && S.lay.labs.has(b.id)).map((b) => ({ id: b.id, name: b.name, txt: S.lay.labs.get(b.id).txt }))`) as { id: string; name: string; txt: string }[]) {
     const text = drawn.find((s) => s.id === 'label:' + b.txt)?.b
     if (!text) continue
-    // a bare name's box is its letters, a pill's its whole row: both are taken as one row about their middle
+    // a name's box is its letters: it is taken as one row about their middle
     const mid = (text[1] + text[3]) / 2
     const box = [text[0], mid - row / 2, text[2], mid + row / 2]
-    const parts = shapes.filter((s) => s.owner === b.id && s.c && !s.id.startsWith('badge')).map((s) => s.c!)
+    const parts = shapes.filter((s) => s.owner === b.id && s.c).map((s) => s.c!)
     const gap = Math.min(...parts.map(([x, y, r]) => Math.hypot(x - Math.max(box[0], Math.min(x, box[2])), y - Math.max(box[1], Math.min(y, box[3]))) - r))
     const [hx, hy] = parts[0]
     const near = (x: number, y: number, m: number) => x > box[0] - m && x < box[2] + m && y > box[1] - m && y < box[3] + m

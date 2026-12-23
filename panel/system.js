@@ -9,9 +9,10 @@
 //   4. A worktree with no agent draws nothing (no empty ring). A planet with no agent at all gets no dot and no ring;
 //      the caller draws it live-but-quiet.
 //
-// planSystem(moons, base) -> { dots, rings, outerR }
+// planSystem(moons, base, k) -> { dots, rings, outerR }
 //   moons: [{ id, name, branch, agents: [{ key, ... }] }]   (the snapshot's OrbitMoon shape)
 //   base:  radius of the planet or the sun, in world units
+//   k:     every gap times this (1): less in a large sky, where a world unit is several px
 //   dots:  one per agent: { key, agent, moonId, worktree, branch, ring: ringId | null, orbitR, slot, n }   slot/n = place on its ring, evenly spaced
 //   rings: one per worktree, only when 2+ worktrees have agents: { id, moonId, name, branch, orbitR, agents }
 //   outerR: radius of the outermost thing in this system (0 when it has no dots)
@@ -23,7 +24,8 @@
   const ROW = 8 // agents on one orbit before the next one out starts (the single-worktree case only)
   const ROW_STEP = 5.5
 
-  function planSystem(moons, base) {
+  function planSystem(moons, base, k = 1) {
+    const [first, ringStep, rowStep] = [FIRST * k, RING_STEP * k, ROW_STEP * k]
     const live = (moons || []).filter((m) => m.agents && m.agents.length > 0)
     const dots = []
     const rings = []
@@ -35,18 +37,18 @@
       m.agents.forEach((a, i) => {
         const row = Math.floor(i / ROW)
         const n = Math.min(ROW, m.agents.length - row * ROW)
-        dots.push({ key: a.key, agent: a, moonId: m.id, worktree: m.name, branch: m.branch, ring: null, orbitR: base + FIRST + row * ROW_STEP, slot: i - row * ROW, n })
+        dots.push({ key: a.key, agent: a, moonId: m.id, worktree: m.name, branch: m.branch, ring: null, orbitR: base + first + row * rowStep, slot: i - row * ROW, n })
       })
-      return { dots, rings, outerR: base + FIRST + (rows - 1) * ROW_STEP }
+      return { dots, rings, outerR: base + first + (rows - 1) * rowStep }
     }
 
     live.forEach((m, j) => {
-      const r = base + FIRST + j * RING_STEP
+      const r = base + first + j * ringStep
       const id = 'r:' + m.id
       rings.push({ id, moonId: m.id, name: m.name, branch: m.branch, orbitR: r, agents: m.agents.length })
       m.agents.forEach((a, i) => dots.push({ key: a.key, agent: a, moonId: m.id, worktree: m.name, branch: m.branch, ring: id, orbitR: r, slot: i, n: m.agents.length }))
     })
-    return { dots, rings, outerR: base + FIRST + (live.length - 1) * RING_STEP }
+    return { dots, rings, outerR: base + first + (live.length - 1) * ringStep }
   }
 
   const api = { planSystem }

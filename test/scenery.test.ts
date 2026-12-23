@@ -16,9 +16,11 @@ const Sc = req('../panel/scenery.js') as {
 const L = req('../panel/look.js') as { planetLook: (id: string) => Record<string, any>; hash: (s: string) => number }
 
 const EFFECTS = ['deepSky', 'twinkle', 'meteor', 'belt', 'trail', 'corona', 'air', 'ring']
-const snapWith = (settings: Record<string, unknown>) => {
+// waits: two agents wait in the fixture; without them nothing does, so the sun is in its own light (a waiting count is a plain amber disc)
+const snapWith = (settings: Record<string, unknown>, waits = false) => {
   const s = JSON.parse(readFileSync(new URL('./fixtures/sky-snapshot.json', import.meta.url), 'utf8'))
   Object.assign(s.settings, settings)
+  if (!waits) for (const m of [...s.inner, ...s.planets.flatMap((p: any) => p.moons)]) for (const a of m.agents) if (a.state === 'blocked' || a.state === 'waiting') a.state = 'working'
   return s
 }
 // counts each scenery call; installed before the backdrop is first built
@@ -37,13 +39,13 @@ const METEOR_T = (() => {
 
 test('every effect is drawn with the extra scenery on (the default), and none with it off: one setting turns them all off', async () => {
   for (const deg of [0, 45]) {
-    const on = await loadPanel({ w: 360, h: 640, mutate: COUNT })
+    const on = await loadPanel({ w: 800, h: 800, mutate: COUNT })
     await on.snap(snapWith({ tilt: deg })) // no scenery key: the default
     on.frame(METEOR_T)
     const got = JSON.parse(JSON.stringify(on.run('__sc')))
     for (const k of EFFECTS) assert.ok(got[k] > 0, `${k} at ${deg}: ${JSON.stringify(got)}`)
 
-    const off = await loadPanel({ w: 360, h: 640, mutate: COUNT })
+    const off = await loadPanel({ w: 800, h: 800, mutate: COUNT })
     await off.snap(snapWith({ tilt: deg, scenery: false }))
     off.run('__sc = {}; buildBackdrop()') // the backdrop as it stands now, with the setting off
     off.frame(METEOR_T)
@@ -51,8 +53,23 @@ test('every effect is drawn with the extra scenery on (the default), and none wi
   }
 })
 
+test('the sidebar\'s tall sky has every effect but the belt, whose rocks it would stretch', async () => {
+  const p = await loadPanel({ w: 440, h: 900, mutate: COUNT })
+  await p.snap(snapWith({}))
+  p.frame(METEOR_T)
+  for (const k of EFFECTS) assert.equal(p.run(`(__sc.${k} || 0) > 0`), k !== 'belt', k)
+})
+
+test('a sun that shows a count has no corona: the number is on a plain amber disc; every other effect stays', async () => {
+  const p = await loadPanel({ w: 800, h: 800, mutate: COUNT })
+  await p.snap(snapWith({}, true))
+  p.frame(METEOR_T)
+  assert.ok(p.run('S.star.n') > 0)
+  for (const k of EFFECTS) assert.equal(p.run(`(__sc.${k} || 0) > 0`), k !== 'corona', k)
+})
+
 test('switching the extra scenery off while the panel runs rebuilds the backdrop without the deep sky; on brings it back', async () => {
-  const p = await loadPanel({ w: 360, h: 640, mutate: COUNT })
+  const p = await loadPanel({ w: 800, h: 800, mutate: COUNT })
   await p.snap(snapWith({}))
   p.run('__sc = {}')
   await p.snap(snapWith({ scenery: false }))
@@ -112,9 +129,10 @@ test('meteors are rare and the same for the same clock: about one a minute or tw
   assert.deepEqual(Sc.meteorAt(METEOR_T, 360, 640, L.hash), Sc.meteorAt(METEOR_T, 360, 640, L.hash))
 })
 
-test('the belt sits between two planet orbits near the middle of the list; under three planets there is none', () => {
+test('the belt sits between two planet orbits near the middle of the list; with a single orbit there is none', () => {
   assert.equal(Sc.beltOf([]), null)
-  assert.equal(Sc.beltOf([50, 70]), null)
+  assert.equal(Sc.beltOf([50, 50]), null)
+  assert.equal((Sc.beltOf([50, 70]) as { r: number }).r, 60)
   const b = Sc.beltOf([50, 68, 86, 104, 122]) as { r: number; w: number }
   assert.equal(b.r, 77) // half way between the 2nd and 3rd of five orbits
   assert.ok(b.r - b.w / 2 > 68 && b.r + b.w / 2 < 86) // and clear of both

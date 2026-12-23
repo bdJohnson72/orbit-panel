@@ -15,6 +15,10 @@
 // separate(bodies, opts) -> [{ dx, dy }, ...] one offset per body, in the same units as the input
 //   bodies: [{ x, y, r, fixed }] centre and drawn radius, world units; fixed: it never moves (a bot's rim seat), the other body takes
 //                              the whole push
+//   core: true  the star in the middle: it never moves, and a body with it keeps its whole system (out: how far its agents reach) off
+//               it, with no gap and little easing, so nothing moves that was clear of it
+//   sys: how far a planet's system reaches (its agents, a bot's workers by it). Two bodies that both have one stay sysA + sysB apart as well,
+//               with little easing, so a planet leaves its orbit's line only as another passes
 //   opts:   { gap, soft, ky, passes, center }
 //     gap     GAP above (0.6)
 //     soft    W as a fraction of D (0.4)
@@ -27,6 +31,8 @@
 
   const GAP = 0.6
   const SOFT = 0.4
+  const CORE_SOFT = 0.1
+  const SYS_SOFT = 0.12
   const PASSES = 24
   const EPS = 1e-9
 
@@ -64,11 +70,14 @@
       d = Math.hypot(vx, vy)
       return d > EPS ? [vx / d, vy / d, 0] : [1, 0, 0]
     }
-    const keep = (i, j) => bodies[i].r + bodies[j].r + gap * Math.max(bodies[i].r, bodies[j].r)
+    const isCore = (i, j) => bodies[i].core || bodies[j].core
+    const reach = (b) => (b.core || !b.out ? b.r : Math.max(b.r, b.out))
+    const keep = (i, j) => (isCore(i, j) ? reach(bodies[i]) + reach(bodies[j]) : bodies[i].r + bodies[j].r + gap * Math.max(bodies[i].r, bodies[j].r))
+    const systems = (i, j) => (bodies[i].sys && bodies[j].sys ? bodies[i].sys + bodies[j].sys : 0)
     // a fixed body (a rim seat) never moves: the other takes the whole push; two fixed ones are left as they are
     const shareOf = (i, j) => {
-      const wi = bodies[i].fixed ? 0 : 1
-      const wj = bodies[j].fixed ? 0 : 1
+      const wi = bodies[i].fixed || bodies[i].core ? 0 : 1
+      const wj = bodies[j].fixed || bodies[j].core ? 0 : 1
       return wi + wj ? [wi / (wi + wj), wj / (wi + wj)] : null
     }
 
@@ -81,7 +90,8 @@
         if (!sh) continue
         const D = keep(i, j)
         const [ux, uy, d] = dirOf(i, j)
-        const push = sepOf(d, D, soft * D) - d
+        const S = systems(i, j)
+        const push = Math.max(sepOf(d, D, (isCore(i, j) ? CORE_SOFT : soft) * D), S ? sepOf(d, S, SYS_SOFT * S) : 0) - d
         if (push <= 0) continue
         ax[i] -= ux * push * sh[0]
         ay[i] -= uy * push * sh[0]
@@ -101,7 +111,7 @@
         for (let j = i + 1; j < n; j++) {
           const sh = shareOf(i, j)
           if (!sh) continue
-          const D = keep(i, j)
+          const D = Math.max(keep(i, j), systems(i, j))
           const [ux, uy, d] = dirOf(i, j)
           if (d >= D) continue
           const push = D - d

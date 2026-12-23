@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const PANEL = fileURLToPath(new URL('../../panel/', import.meta.url))
-const SCRIPTS = ['skies.js', 'system.js', 'field.js', 'layout.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'patch.js', 'rail.js', 'score.js', 'decide.js', 'away.js', 'orbit.js']
+const SCRIPTS = ['skies.js', 'system.js', 'orbits.js', 'field.js', 'layout.js', 'look.js', 'tilt.js', 'pick.js', 'scenery.js', 'bots.js', 'patch.js', 'rail.js', 'score.js', 'decide.js', 'star.js', 'fire.js', 'away.js', 'orbit.js']
 
 import { skyNeeds } from '../../src/needs.ts'
 
@@ -54,6 +54,8 @@ function recorder(log: Call[] | null, canvas: any) {
       return { width: String(s).length * px * 0.55 }
     },
     getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(0, w * h * 4)) }),
+    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: (img: { data: Uint8ClampedArray }) => void (canvas.pixels = img.data.slice()), // a sprite made pixel by pixel (the star), for a test to read
     createPattern: () => ({}),
     isPointInPath: () => false
   }
@@ -73,7 +75,8 @@ function recorder(log: Call[] | null, canvas: any) {
   })
 }
 
-function element(id: string, w: number, h: number, log: Call[] | null): any {
+function element(id: string, w: number, h: number, log: Call[] | null, doc: { active: any } = { active: null }): any {
+  const attrs: Record<string, string> = {}
   const listeners: Record<string, Array<(e: unknown) => void>> = {}
   const el: any = {
     id,
@@ -91,8 +94,8 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
     offsetHeight: 120,
     children: [] as unknown[],
     classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
-    setAttribute() {},
-    getAttribute: () => null,
+    setAttribute: (k: string, v: unknown) => void (attrs[k] = String(v)),
+    getAttribute: (k: string) => attrs[k] ?? null,
     replaceChildren(...c: unknown[]) {
       el.children = [...c]
     },
@@ -100,7 +103,13 @@ function element(id: string, w: number, h: number, log: Call[] | null): any {
       el.children.push(c)
       return c
     },
-    focus() {},
+    focus() {
+      if (doc.active === el) return
+      const was = doc.active
+      doc.active = el
+      was?.fire('blur', { target: was })
+      el.fire('focus', { target: el })
+    },
     querySelector: () => element('q', 0, 0, null),
     querySelectorAll: () => [],
     contains(o: unknown): boolean {
@@ -130,9 +139,10 @@ export async function loadPanel(opts: { theme?: 'light' | 'dark'; w?: number; h?
   const H = opts.h ?? 640
   const log: Call[] = []
   const posted: Array<[string, unknown]> = []
+  const doc: { active: any } = { active: null } // the element with the focus
   const els = new Map<string, any>()
   const byId = (id: string) => {
-    if (!els.has(id)) els.set(id, element(id, id === 'sky' || id === 'app' ? W : 200, id === 'sky' || id === 'app' ? H : 40, id === 'sky' ? log : null))
+    if (!els.has(id)) els.set(id, element(id, id === 'sky' || id === 'app' ? W : 200, id === 'sky' || id === 'app' ? H : 40, id === 'sky' ? log : null, doc))
     return els.get(id)
   }
   let clockMs = opts.now ?? 1_000_000
@@ -162,13 +172,13 @@ export async function loadPanel(opts: { theme?: 'light' | 'dark'; w?: number; h?
     document: {
       getElementById: byId,
       createElement: (tag: string) => {
-        const e = element(tag, 0, 0, null)
+        const e = element(tag, 0, 0, null, doc)
         e.tagName = tag.toUpperCase()
         made.push(e)
         return e
       },
       get activeElement() {
-        return null
+        return doc.active
       },
       hidden: false
     },

@@ -13,7 +13,7 @@ export const MEASURE = `JSON.stringify((() => {
   for (const b of S.bodies) {
     if (b.hidden) continue
     const x = scrX(b.x), y = scrY(b.y)
-    if (b.kind === 'planet' || b.kind === 'sun') out.push({ id: b.id, owner: b.id, c: [x, y, rpx(b.size)] })
+    if (b.kind === 'planet') out.push({ id: b.id, owner: b.id, c: [x, y, rpx(b.size)] })
     if (b.kind === 'bot') {
       // from bots.js drawBot's numbers: the ring (busy or waiting, with its line or dot), the station's wheel and docking arm (1.7 R) or the
       // satellite's dish and whip (2.45 S), and each solar wing (a station's from 1.22 to 2.75 R, 0.66 R either side of the truss; a
@@ -23,15 +23,17 @@ export const MEASURE = `JSON.stringify((() => {
       const look = OrbitBots.lookOf(b.bot.state, NEED.bot(b.bot))
       const r0 = Math.max(16, s * (st ? 1.25 : 2.1))
       const ring = look === 'need' ? r0 + Math.max(3, r0 * 0.16) : look === 'working' ? r0 + 1.3 : 0
-      out.push({ id: b.id, owner: b.id, c: [x, y, Math.max(ring, s * (st ? 1.7 : 2.45))] })
+      // in its seat: the open ring while it works (its chat, a worker or a subagent), and 7 px outside it the amber one when it also waits
+      const seat = S.seats.get(b.id).busy ? (NEED.bot(b.bot) ? r0 + 8.1 : r0 + 1.3) : ring
+      out.push({ id: b.id, owner: b.id, c: [x, y, Math.max(seat, s * (st ? 1.7 : 2.45))] })
       const light = Math.atan2(scrY(0) - y, scrX(0) - x)
       const ax = -Math.sin(light), ay = Math.cos(light)
       for (const sgn of [-1, 1]) for (const d of st ? [1.6, 2.4] : [1.7, 2.35, 3.0]) out.push({ id: b.id + ' wing', owner: b.id, c: [x + ax * sgn * d * s, y + ay * sgn * d * s, s * (st ? 0.8 : 0.75)] })
     }
   }
-  for (const c of S.cableAt || []) out.push({ id: 'badge:' + c.bot, owner: 'bot:' + c.bot, c: [c.bx, c.by, BADGE_R] })
-  const tab = $('decide-tab')
-  if (!tab.hidden) out.push({ id: 'decide-tab', owner: 'chrome', b: [0, S.h / 2 - 64, 26, S.h / 2 + 64] })
+  for (const m of S.marksAt || []) out.push({ id: 'mark ' + m.kind + ' ' + m.where, owner: m.where.startsWith('bot:') ? m.where : 'crew:' + m.where, c: [m.x, m.y, m.r] })
+  // the star in the middle, or the sun when one is set (its count is on it)
+  out.push({ id: 'star', owner: 'star', c: [scrX(0), scrY(0), starR()] })
   // the folded "Since ..." line over a sky with no docked rail (orbit.css .away: 12 px down, 14 px from the right), as wide as it was given
   const away = $('away')
   if (S.away && !S.awayOpen && !S.docked && !S.railOpen) out.push({ id: 'away-fold', owner: 'chrome', b: [S.w - 14 - parseFloat(away.style.width), 12, S.w - 14, 12 + away.offsetHeight] })
@@ -40,6 +42,10 @@ export const MEASURE = `JSON.stringify((() => {
   return { shapes: out, L: S.dl || 0, SW: S.sw, H: S.h }
 })())`
 
+/** The workers' diamonds as the last frame drew them, by a bot ('bot:<id>') or a planet (its id). */
+export type Mark = { where: string; kind: 'working' | 'stuck' | 'need' | 'failed' | 'count'; n?: number; x: number; y: number; r: number }
+export const marksOf = (p: Panel): Mark[] => JSON.parse(p.run('JSON.stringify(S.marksAt || [])'))
+
 export type Dot = { id: string; kind: 'amber' | 'red' | 'plain'; c: [number, number, number] }
 /** Every agent dot as drawn: its disc, and an amber one's ring (by day a steady ring 5 px out, at night one that breathes to 11 px). */
 export const dotsOf = (p: Panel): Dot[] => JSON.parse(p.run(`JSON.stringify(S.bodies.filter((b) => b.kind === 'moonlet').map((b) => {
@@ -47,7 +53,7 @@ export const dotsOf = (p: Panel): Dot[] => JSON.parse(p.run(`JSON.stringify(S.bo
   const r = need ? Math.max(11.5, s * 1.1, s + 5.9) : failed ? Math.max(5.5, s * 0.86) + 0.7 : Math.max(2.8, s) + 0.7
   return { id: b.id, kind: need ? 'amber' : failed ? 'red' : 'plain', c: [scrX(b.x), scrY(b.y), r] }
 }))`))
-/** The thin lines from a body to its far label, as the canvas drew them (1 px wide: links, cables and ticks are not). */
+/** The thin lines from a body to its far label, as the canvas drew them (1 px wide: links and ticks are not). */
 export function leadsOf(log: Panel['log']): [number, number, number, number][] {
   const out: [number, number, number, number][] = []
   log.forEach((c, i) => {
@@ -55,15 +61,15 @@ export function leadsOf(log: Panel['log']): [number, number, number, number][] {
   })
   return out
 }
-/** Every agent dot this frame that a name, a label, a joining line or the edge tab covers. */
+/** Every agent dot this frame that a name, a label, a joining line or the star covers. */
 export function covered(p: Panel): { kind: Dot['kind']; what: string }[] {
   const out: { kind: Dot['kind']; what: string }[] = []
   const labels = labelsOf(p.log)
   const lines = leadsOf(p.log)
-  const tab = (JSON.parse(p.run(MEASURE)) as { shapes: Shape[] }).shapes.filter((s) => s.id === 'decide-tab')
+  const star = (JSON.parse(p.run(MEASURE)) as { shapes: Shape[] }).shapes.filter((s) => s.id === 'star')
   for (const d of dotsOf(p)) {
     const shape: Shape = { id: d.id, owner: d.id, c: d.c }
-    const by = [...labels, ...tab].map((s) => [s.id, overlap(shape, s)] as const).filter(([, v]) => v > PAD)
+    const by = [...labels, ...star].map((s) => [s.id, overlap(shape, s)] as const).filter(([, v]) => v > PAD)
     for (const [x0, y0, x1, y1] of lines) {
       const t = Math.max(0, Math.min(1, ((d.c[0] - x0) * (x1 - x0) + (d.c[1] - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2 || 1)))
       const v = d.c[2] - Math.hypot(d.c[0] - x0 - t * (x1 - x0), d.c[1] - y0 - t * (y1 - y0))

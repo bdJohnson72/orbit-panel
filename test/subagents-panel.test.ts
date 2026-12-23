@@ -1,9 +1,10 @@
 // The real panel under node (helpers/panel-vm.ts) with subagents in the snapshot: the parent's card lists each by its description and
-// state, an idle bot with working moons gets a label, and the moons are drawn (a dashed ring). Control: the same sky with no subs has none.
+// state, an idle bot whose workers still run is named as at work, its workers are diamonds, and an agent's moons are drawn (a dashed ring). Control: the same sky with no subs has none.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
+import { marksOf } from './helpers/overlap.ts'
 import { loadPanel } from './helpers/panel-vm.ts'
 
 const T = 1_000_000
@@ -44,12 +45,14 @@ for (const on of [true, false]) {
       assert.match(agentCard, /<li class="fin">.*finished/)
       for (const x of workers) assert.ok(botCard.includes(x.label), `bot card lacks ${x.label}`)
       assert.match(botCard, /worker · working/)
-      assert.equal(dashed, 2) // one ring round the agent, one round the bot
-      assert.ok(labels.some((l) => l === 'Station bot · 2 subagents working'), `labels: ${labels.join(' | ')}`)
+      assert.equal(dashed, 1) // one ring round the agent; the bot's workers are diamonds, not moons
+      assert.deepEqual(marksOf(p).map((m) => [m.where, m.kind]), [['bot:' + bot, 'working'], ['bot:' + bot, 'working']])
+      assert.ok(labels.includes('Station bot'), `labels: ${labels.join(' | ')}`)
     } else {
       assert.ok(!agentCard.includes('class="subs"') && !botCard.includes('class="subs"'))
       assert.equal(dashed, 0)
-      assert.ok(!labels.some((l) => l.includes('subagent')))
+      assert.deepEqual(marksOf(p), [])
+      assert.ok(!labels.includes('Station bot'))
     }
   })
 }

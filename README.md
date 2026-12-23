@@ -2,12 +2,12 @@
 
 **See every agent you have running in Orca, and which one needs you, at a glance.**
 
-![Orbit at night: planets are projects, the lights round them agents, amber rings mark three bots waiting for an answer, and a rail lists who is out working](assets/cover.jpg)
+![Orbit at night: planets are projects on orbits round a burning star. The star says 3, and its card reads 3 questions wait on you. Three bots at the edge wear amber rings, and a rail lists who is out working](assets/cover.jpg)
 
-Orbit is a panel for Orca's right sidebar. Every project is a planet and every agent is a small light going round it. Anything that waits on you turns amber, one number says how many, and when nothing needs you it says so.
+Orbit is a panel for Orca's right sidebar. Every project is a planet on its orbit, every agent is a small light beside it, and the star in the middle says what waits on you. Calm and white: nothing does. Burning, with a number: that many questions wait.
 
-- **Answer without leaving.** Everything that waits on you is a row in one drawer. For a question from an Orca bot, pick an option, take it back within 6 seconds, stay where you are. For an agent that is blocked, open its chat from there.
-- **See who is out working.** Each worker a bot started has a row with its to-do list and how far it is. One that has gone quiet moves to the top.
+- **Answer without leaving.** Click the star. Everything that waits is a row in one drawer: pick an option for an Orca bot, take it back within 6 seconds, stay where you are. For an agent that is blocked, open its chat from there.
+- **See who is asking and who is working.** Bots sit at the edge of the sky. An amber ring is asking you something; an open ring is at work. Hover one to light up its workers. Each has a row with its to-do list, and one that has gone quiet moves to the top.
 - **Day or night.** The sky follows Orca's light or dark theme, or holds the one you choose.
 - **Know what got done.** "12 finished today, 340 since Nov 3", counted across restarts.
 
@@ -45,6 +45,7 @@ Orbit has no server, no account and no tracking, and no code that talks to the n
 
 - your settings
 - the history: each finished worker or agent with its title, project, bot, time, and done or failed. After 30 days only the counts stay. **Gear → History** clears it
+- today's order of your projects, most used first, so each keeps its orbit all day
 - the last result of each recent agent, the choices you already sent, and the waits you were already told about, so nothing is sent or announced twice
 - which Claude `settings.json` files it added its line to, so the switch takes out only its own
 
@@ -56,10 +57,10 @@ Orbit has no server, no account and no tracking, and no code that talks to the n
 
 | | |
 |---|---|
-| ![The light sky, with the same planets, bots and rail on a pale blue day](assets/light.jpg) | ![The decide drawer open: Hold is picked for the oldest question, with an undo link, and two more bots wait below](assets/decide.jpg) |
-| The light sky | Decide: pick, undo for 6 seconds, stay where you are |
-| ![The sun's card and the foot of the rail both say 12 finished today, 340 since Nov 3](assets/history.jpg) | ![A worker's card: three steps done, the current step with its time, and the steps to go](assets/todo.jpg) |
-| The history line, on the sun and under the rail | A worker's to-do list |
+| ![The light sky: a bot with an amber ring is hovered, and its card shows the question it asks](assets/light.jpg) | ![The drawer open beside the star: Hold is picked for the oldest question, with an undo link, and two more bots wait below](assets/decide.jpg) |
+| An amber ring is a bot asking you something | Click the star to answer: pick, undo for 6 seconds, stay where you are |
+| ![A bot is hovered: its workers' planets and rows stay lit, the rest is dim, and the star is calm and white](assets/crew.jpg) | ![A worker's card: three steps done, the current step with its time, and the steps to go](assets/todo.jpg) |
+| Hover a bot to see where its workers are | A worker's to-do list |
 
 Every name in the pictures is made up.
 

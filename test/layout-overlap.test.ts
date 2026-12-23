@@ -1,7 +1,7 @@
 // One generic overlap test (P2, one layout pass): whatever placed them, no two things drawn in the sky overlap and every one stays inside
 // the panel. It reads what a frame drew, not how it was placed: each planet, the sun and each bot as the disc it is drawn with (a bot out to
-// its wing tips, or its working or needs-you ring), each cable's count badge, each label as the text or pill the canvas was given
-// (fillText and roundRect in the recording canvas), and the decide drawer's edge tab. Agents (unlabelled dots that
+// its wing tips, or its working or needs-you ring), each worker's diamond, each label as the text or pill the canvas was given
+// (fillText and roundRect in the recording canvas), and the star in the middle. Agents (unlabelled dots that
 // orbit inside their planet's system) are not boxes here.
 //
 // Real skies: 1920, 1600, 800 and 440 px in the dark sky and 1600, 800 and 440 in the light one, label sizes small, default and large, the decide drawer closed and open, at clocks across many layout
@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { loadPanel } from './helpers/panel-vm.ts'
 import { NOW, randomSky } from './helpers/layout-sky.ts'
 import { faults } from './helpers/overlap.ts'
-import { at, CLOCKS, edit, FEW, realPanel, SIZES, WIDTHS, type Mutate } from './helpers/layout-panels.ts'
+import { at, both, CLOCKS, edit, FEW, forgets, realPanel, SIZES, WIDTHS, type Mutate } from './helpers/layout-panels.ts'
 
 async function sweepReal(mutate?: Mutate, sizes: readonly (typeof SIZES)[number][] = SIZES, widths = WIDTHS) {
   const out: string[] = []
@@ -59,9 +59,10 @@ test('random skies (24 seeds, three widths, any view angle and label size): noth
 // ---------------------------------------------------------------- bad controls: each goes red
 
 test('bad control: the layout pass turned off (every item takes its first spot, fits or not) overlaps', async () => {
-  const off = edit('layout.js', '        if (cost <= 0) break\n', '        break\n')
+  const off = both(forgets, edit('layout.js', '        if (cost <= 0) break\n', '        break\n')) // and no label keeps a spot that was clear
   const r = await sweepReal(off, ['default'], FEW)
-  assert.ok(r.out.length > 50, `${r.out.length} faults`)
+  // (over 20 before 2026-12-22; planets spread over shared orbits leave fewer first spots taken: 17)
+  assert.ok(r.out.length > 10, `${r.out.length} faults`)
 })
 
 // (The swept band has its own bad control in test/layout.test.ts: at 1 s steps the sampled clocks here do not catch its absence.)

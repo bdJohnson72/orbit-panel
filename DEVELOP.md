@@ -8,7 +8,7 @@ These are for working on Orbit itself. A person using Orbit never needs them, an
 |---|---|
 | `previewAgents` | pads the sun's first worktree and the first planet's first worktree with n fake working agents, to look at growth; screenshots only |
 | `previewSubagents` | `{ "n": 2, "bot": "<bot name>" }` puts n fake working subagents and one finished one on the first agent drawn and on that bot (the first bot when the name is empty or unknown); a number alone is n on the first bot; 0 clears it. Screenshots only |
-| `previewBots` | `{ "<bot name>": "working" \| "needs-you" }` shows those bots in that state, for a screenshot; never set otherwise. `{ "<bot name>": { "state": "working", "workers": 2, "project": "<project name>" } }` also gives that bot n fake working astronauts (1-4) by that project's planet (empty or unknown: the first planet with agents), so it parks there; `state` may also be `idle` |
+| `previewBots` | `{ "<bot name>": "working" \| "needs-you" }` shows those bots in that state, for a screenshot; never set otherwise. `{ "<bot name>": { "state": "working", "workers": 2, "project": "<project name>" } }` also gives that bot n fake working astronauts (1-4) on that project (empty or unknown: the first planet with agents); `state` may also be `idle` |
 
 ## Requests
 
@@ -16,30 +16,47 @@ These are for working on Orbit itself. A person using Orbit never needs them, an
 |---|---|
 | `orbit.settings.set --data '{"open":true}'` | opens or closes the gear panel without a click |
 | `orbit.clock.set --data '{"t":662}'` | holds the panel's clock at t seconds (planets lined up for a screenshot); `null` lets it run again |
+| `orbit.pace.set --data '{"fast":true}'` | draws the sky as before 2026-12-22, 30 times a second all the time and each planet's surface a column a pixel (its trail stays one sprite), to measure what the change saves (below); `false`, or a reload, puts it back |
 | `orbit.motion.set --data '{"motion":"reduced"}'` | the motion setting: `reduced` (the gear panel's Still sky on), `auto` (off: follow the system) or `full` (move even when the system asks for reduced motion; not in the gear panel) |
+
+## What the moving sky costs
+
+A drawing takes under 1 ms of the panel's own time (`orbit.perf`, in the plugin's log every 30 s with how often the sky was drawn), and several times that in Chromium and Orca's graphics process, which put the whole window together again for each one, whatever is in it. So the cost is the number of drawings, and the pace is what to keep low: `SLOW_FPS` while everything only drifts, `FPS` while something sets `S.quick`. Whatever new thing moves quicker than the drift (about 12 px a second at 1600 px) must set it in the drawing that moves it, and only then; `test/pace.test.ts` holds both sides. The star's loop has one step for each slow drawing (`LOOP.fps` in `panel/fire.js`): change the two together.
+
+One cost does not follow the pace: a planet's surface is mapped again each time it has turned a third of a pixel (`remap`), about 30 times a second for a dozen planets, one copy for each column. `orbit.perf` does not show it, for the work is in the graphics process. So a column is two pixels wide.
+
+Measured 2026-12-22 in headless Chrome, the whole panel before and after in turns: 0.59 and 0.66 of the old cost at 722 px, 0.64 and 0.62 at 1600 px, on the median of 20 pairs each. Tried and left out, for the gain did not show: a planet's glow and air as one sprite (0 to 4%), an opaque or desynchronized canvas, and ImageBitmap sprites.
+
+To measure in Orca, add up the CPU time of the panel's process and of Orca's graphics process, with `orbit.pace.set` true and false in turns, both orders, and read the median of many pairs.
 
 ## Headless shots
 
-`node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (`decide-undo-1110`), a round from the keys and its small win (`decide-round-1110`, `decide-win-1110`), and stuck workers (the slack cable: `stuck-1920`, `stuck-800`, and `stuck-hover-*` with the scoreboard's stuck list open) and the away card (`away-open-*`, `away-folded-*`, five kinds of change and long names; `away-large-1920` at the large Label size). A second argument, a name prefix (`stuck`, `away`, `decide-`), takes only those shots. `stuck-large-1920` is the stuck sky at the large Label size. To-do beads: `todo-rest-*`, `todo-hover-*` (a row's card), `todo-growing-*` (two steps added, dashed) and `todo-finished-*` (the small win and its star) at 1920 and 800, and `todo-large-1920` (prefix `todo-`). Everyone on the rim (concept 2): `rim-rest-*` and `rim-hover-*` (the oldest wait's card held) at 1920 and 800, 13 bots with six that need you (prefix `rim-`). The layout pass's real sky (13 projects, 15 bots with 10 that need you, as `test/layout-overlap.test.ts`): `layout-rest-*` and `layout-large-*` at 1920 and 800, `layout-hover-800` (a card held on Hub) and `layout-drawer-1920` (prefix `layout-`). Nothing needs you: `calm-quiet-*` (the calm line after 12 min), `calm-dusk-*` (dusk after 2h 9m of deciding, with the calm line) at 1920 and 800, and `calm-dusk-waiting-1920` (dusk while bots still wait) (prefix `calm-`). Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again.
+`node --experimental-strip-types dev/headless-shot.ts [chrome path]` writes the real `panel/index.html` with a stub `orca` and invented data to `shots/` and saves PNGs with headless Chrome: the decide-now drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (`decide-undo-1110`), a round from the keys and its small win (`decide-round-1110`, `decide-win-1110`), and stuck workers (`stuck-1920`, `stuck-800`, and `stuck-hover-*` with the scoreboard's stuck list open) and the away card (`away-open-*`, `away-folded-*`, five kinds of change and long names; `away-large-1920` at the large Label size). A second argument, a name prefix (`stuck`, `away`, `decide-`), takes only those shots. `stuck-large-1920` is the stuck sky at the large Label size. To-do beads: `todo-rest-*`, `todo-hover-*` (a row's card), `todo-growing-*` (two steps added, dashed) and `todo-finished-*` (the small win and its star) at 1920 and 800, and `todo-large-1920` (prefix `todo-`). Everyone on the rim (concept 2): `rim-rest-*` and `rim-hover-*` (the oldest wait's card held) at 1920 and 800, 13 bots with six that need you (prefix `rim-`). The layout pass's real sky (13 projects, 15 bots with 10 that need you, as `test/layout-overlap.test.ts`): `layout-rest-*` and `layout-large-*` at 1920 and 800, `layout-hover-800` (a card held on Hub) and `layout-drawer-1920` (prefix `layout-`). Nothing needs you: `calm-quiet-*` (the calm line after 12 min), `calm-dusk-*` (dusk after 2h 9m of deciding, with the calm line) at 1920 and 800, and `calm-dusk-waiting-1920` (dusk while bots still wait) (prefix `calm-`). Headless Chrome sometimes captures before the canvas draws (an empty sky); the script tries again.
 
 ## Store images and the recording
 
 `dev/store.ts` draws both from the real panel with an invented sky and a held clock. Every bot, project and task name in it is made up for the store; keep it that way.
 
 ```sh
-node --experimental-strip-types dev/store.ts stills --out shots/store    # cover, light, decide, history, todo: 1600 x 1000 PNG
-for n in cover light decide history todo; do sips -s format jpeg -s formatOptions 85 shots/store/$n.png --out assets/$n.jpg; done
-node --experimental-strip-types dev/store.ts video --out <a folder outside this repo>    # orbit.mp4 (1920 x 1080, 15 s) and orbit-still.png; needs ffmpeg
+node --experimental-strip-types dev/store.ts stills --out shots/store    # cover, light, decide, crew, todo: 1600 x 1000 PNG
+for n in cover light decide crew todo; do sips -s format jpeg -s formatOptions 85 shots/store/$n.png --out assets/$n.jpg; done
+node --experimental-strip-types dev/store.ts video --out <a folder outside this repo>    # orbit.mp4 (1920 x 1080) and orbit-4x5.mp4 (1080 x 1350, for phones), 15 s each, with a still each; needs ffmpeg; --only wide or tall makes one
 ```
 
-The manifest's `cover` and `screenshots` name the images; `test/cover.test.ts` checks every one is 16:10, at least 800 x 500 for the cover (at most 1 MB) and 1280 x 800 for a screenshot (at most 1.5 MB), because `orca plugin validate` does not check the ratio. Look at each image at full size before you ship it. The recording is for posts and never ships in the plugin.
+The manifest's `cover` and `screenshots` name the images; `test/cover.test.ts` checks every one is 16:10, at least 800 x 500 for the cover (at most 1 MB) and 1280 x 800 for a screenshot (at most 1.5 MB), because `orca plugin validate` does not check the ratio. A picture with a card open holds the clock where the card cuts no planet and no name; choose that moment again when the sky's layout changes. Look at each image at full size before you ship it. The recording is for posts and never ships in the plugin.
 
 ## Both skies in one Chrome
 
 `node --experimental-strip-types dev/sky-lab.ts <what>` runs the real panel in one headless Chrome (CDP) with invented data and a held clock, so two runs draw the same pixels; `--panel <dir>` points it at another copy (`git archive main panel | tar -x -C <dir>`) for a before and after.
 
-- `shots [--out <dir>] [--only <prefix>]`: every surface in both skies at 1600, 800 and 440 px (about 60 PNGs in half a minute).
-- `contrast`: every text node's ratio on what is behind it, over the drawn backdrop's own darkest and lightest pixels; exits 1 under 4.5. `test/skies.test.ts` checks the same from the colour tables alone, and covers the canvas's words and marks.
+- `shots [--out <dir>] [--only <prefix>]`: every surface in both skies at 1600, 800 and 440 px (about 100 PNGs). `--only dark-star` or `light-star` takes the star's: nothing waits (`star0`), 3 and 12 wait (`star3`, `star12`), one from yesterday (`starold`), and the same with a sun set (`starsun`; `starsun0` with nothing waiting). `--only dark-seat` or `light-seat` takes the bots at work: in their seats (`seat`), and one hovered (`seathover`).
+- `shots --only dark-orbits` or `light-orbits` takes the planets' orbits: 12 projects (`orbits`), with a sun set (`orbitssun`), 1 and 5 projects (`orbits1`, `orbits5`) and 4 with no bots (`orbitsbare`). `--only` is the start of the whole name; one that matches nothing still says it is done.
+- `cost --against <panel dir> [--runs n] [--widths 440,800]`: how long the layout pass takes over a lap with 12 projects, this panel and the other taking turns in one Chrome; exits 1 when the slowest 5% is over 16 ms and over the other's.
+- `contrast`: every text node's ratio on what is behind it, over the drawn backdrop's own darkest and lightest pixels; exits 1 under 4.5. Rail rows that a hovered bot dims are printed as `dimmed:` and do not fail it. `test/skies.test.ts` checks the same from the colour tables alone, and covers the canvas's words and marks.
+- `fire`: the star's painting (`panel/fire.js`) in a fresh page, each state and size at device pixel ratio 1 and 2: the first picture, the longest slice, the whole loop and the memory it holds; exits 1 over 16 ms or 10 MB.
+- `drift [--seconds n] [--rounds n] [--w px] [--modes still,drift]`: the CPU Chrome uses with the star still, drifting and painted live, taking turns in one page, in points of one core. Other work on the machine moves single rounds by several points: read the median and the middle half.
+- `loop [--out <dir>] [--only <prefix>]`: the drift's 120 steps as PNGs (`waiting`, `old`, `calm`, `calmday`), the rest of the sky held. A GIF: `ffmpeg -framerate 15 -i waiting/%03d.png -vf "split[a][b];[a]palettegen[p];[b][p]paletteuse" waiting.gif`.
+- `star [--only <prefix>] [--scale 2]`: the canvas's text on and round the star (its number on the bare ball and on its outline, the sun's name, the planet names within 6 star radii) on the pixels under it, at eight clocks, each a second further round the star's loop; exits 1 under 4.5. `--scale 2` (for `shots` of the star's pages too) is a device pixel ratio of 2. `starsun0`, a sun at rest in its own bloom, is printed but never fails it: it was low before the star came.
 - `header`: the header's controls from 360 to 800 px, with full counts, the calm line and the zoom's way back; exits 1 when one is cut or cannot be clicked.
 - `perf [--seconds n]`: frame time in light against dark on the crowded sky, one page changing sky every few frames.
 

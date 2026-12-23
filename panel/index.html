@@ -29,10 +29,10 @@
       </header>
       <div class="stage">
         <p id="empty" class="empty" hidden>Add a project in Orca and start an agent to see it here.</p>
-        <canvas id="sky" role="img" aria-label="Sky map of your agents: projects as planets, agents as small lights, and an optional sun in the middle"></canvas>
+        <canvas id="sky" role="img" aria-label="Sky map of your agents: projects as planets, agents as small lights, and in the middle a star that shows how many questions wait on you"></canvas>
         <div id="dusk" class="dusk" aria-hidden="true" hidden></div>
-        <button id="decide-tab" class="decide-tab" type="button" aria-controls="decide" aria-expanded="false" title="Decide now (D)" hidden><b id="decide-n"></b><span>waiting</span></button>
-        <aside id="decide" class="decide" aria-label="Decide now: what waits on you" hidden></aside>
+        <button id="star" class="star" type="button" aria-controls="decide" aria-expanded="false" aria-keyshortcuts="D"></button>
+        <aside id="decide" class="decide" aria-label="Decide now: what waits on you" tabindex="-1" hidden></aside>
         <section id="away" class="away" aria-label="While you were away" hidden></section>
         <aside id="rail" class="rail" aria-label="Workers out from your bots" hidden>
           <div class="rail-head"><span class="rail-title">Out working</span><span id="rail-sum" class="rail-sum"></span></div>
@@ -45,10 +45,15 @@
       <footer id="legend" aria-label="What the marks mean" hidden>
         <span><i class="dot work"></i><span>agent (your session)</span></span>
         <span><i class="moon-key"></i><span>subagent moon</span></span>
-        <span><i class="dock-key"></i><span>bot on an arc by a planet = bound to it</span></span>
-        <span><i class="cable-key"><b>2</b></i><span>cable with a number = workers out away from home, each named in the rail</span></span>
-        <span><i class="slack-key"></i><span>slack dashed cable, amber dot = a worker with no progress (stuck)</span></span>
+        <span><i class="ring-key"></i><span>bot at work: an open ring and its name</span></span>
+        <span><i class="ring-key wait"></i><span>bot that waits on you: a closed amber ring</span></span>
+        <span><i class="crew-key"></i><span>diamond = a worker, at its bot and by the planet it works on; hover a bot to light its own</span></span>
+        <span><i class="crew-key count"><b>6</b></i><span>diamond with a number = more than four workers there</span></span>
+        <span><i class="crew-key stuck"></i><span>hollow amber diamond = a worker with no progress (stuck)</span></span>
+        <span><i class="crew-key need"></i><span>amber diamond in a ring = a worker that waits on you</span></span>
+        <span><i class="crew-key failed"></i><span>red diamond with a cross = a worker that failed</span></span>
         <span><i class="dot need"></i><span>needs you</span></span>
+        <span><i class="star-key"><b>3</b></i><span>star in the middle = how many wait on you; its flames are longer when one has waited since before today</span></span>
         <span><i class="dot fail"></i><span>failed</span></span>
         <span><i class="dot done"></i><span>done<span class="day">, hollow</span> (fades 10 min)</span></span>
       </footer>
@@ -57,6 +62,7 @@
       <p id="sr" class="sr"></p>
     </main>
     <script src="system.js"></script>
+    <script src="orbits.js"></script>
     <script src="field.js"></script>
     <script src="layout.js"></script>
     <script src="look.js"></script>
@@ -68,6 +74,8 @@
     <script src="rail.js"></script>
     <script src="score.js"></script>
     <script src="decide.js"></script>
+    <script src="star.js"></script>
+    <script src="fire.js"></script>
     <script src="away.js"></script>
     <script src="orbit.js"></script>
   </body>

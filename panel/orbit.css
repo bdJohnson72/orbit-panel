@@ -19,7 +19,7 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .dusk { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--dusk-low), var(--dusk-mid) 30%, transparent 55%); }
 .dusk[hidden] { display: none; }
 #sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; }
-.empty { position: absolute; left: 0; right: 0; top: 40%; z-index: 2; margin: 0 auto; max-width: 260px; padding: 0 16px; text-align: center; color: var(--empty); font-size: 14px; line-height: 1.4; pointer-events: none; }
+.empty { position: absolute; left: 0; right: 0; top: 24%; z-index: 2; margin: 0 auto; max-width: 260px; padding: 0 16px; text-align: center; color: var(--empty); font-size: 14px; line-height: 1.4; pointer-events: none; }
 .empty[hidden] { display: none; }
 /* the legend: a popup under the header's ?, one mark a line */
 #legend { position: absolute; z-index: 8; top: 38px; right: 8px; box-sizing: border-box; width: min(400px, calc(100% - 16px)); max-height: calc(100% - 46px); overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; background: var(--pop); border: 1px solid var(--line-pop); border-radius: 12px; box-shadow: var(--shadow-card); color: var(--fg-1); font-size: 13px; }
@@ -45,10 +45,13 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .card ul.subs li { display: flex; min-width: 0; justify-content: space-between; gap: 10px; font-size: 13px; }
 .card ul.subs li .d { flex: 1; min-width: 0; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card ul.subs li .w { flex: none; color: var(--accent); white-space: nowrap; } .card ul.subs li.fin .w { color: var(--done); } .card ul.subs li.fin .d { color: var(--fg-3); }
+.card ul.subs li.job { flex-wrap: wrap; gap: 0 10px; } .card ul.subs li.job .d { flex: 0 1 auto; max-width: 100%; } /* a worker: where and how it goes drops to a second line before its name is cut */
+.card ul.subs li.need .w { color: var(--hot); } .card ul.subs li.stuck .w { color: var(--amber); } .card ul.subs li.failed .w { color: var(--bad); }
 .card .note { margin-top: 6px; color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
 .card .ask { color: var(--fg-1); margin-bottom: 4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .card .where { color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
 .card .where + .st { margin-top: 6px; }
+.card .of-sun { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-in); }
 /* Label size (the labelSize setting, orbit.js setLabelSize): default is the sizes above; small and large resize the hover card */
 [data-labels="small"] .card { font-size: 13px; } [data-labels="small"] .card h3 { font-size: 14px; } [data-labels="small"] .card dd { font-size: 13px; }
 [data-labels="large"] .card { font-size: 19px; max-width: 360px; } [data-labels="large"] .card h3 { font-size: 20px; } [data-labels="large"] .card dd { font-size: 17px; } [data-labels="large"] .card ul.subs li, [data-labels="large"] .card .note { font-size: 16px; }
@@ -124,7 +127,7 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 [data-labels="small"] .rail-row { font-size: 13px; } [data-labels="large"] .rail-row { font-size: 19px; } /* the rows' Label size */
 [data-labels="small"] .rail-row .state { font-size: 13px; } [data-labels="large"] .rail-row .state { font-size: 17px; } /* the state, "no progress 42m" included */
 .rail-row .state { flex: none; font-size: 13px; color: var(--accent); }
-/* a stuck worker (the slack cable): its row tops the card, dimmed, with an amber "no progress 42m" */
+/* a stuck worker (no progress for a while): its row tops the card, dimmed, with an amber "no progress 42m" */
 .rail-row.stuck { background: var(--rail-stuck); } .rail-row.stuck canvas, .rail-row.stuck .task { opacity: 0.55; } .rail-row.stuck .state { color: var(--amber); }
 .rail-row.need .state { color: var(--hot); } .rail-row.done .state { color: var(--done); } .rail-row.done .task { color: var(--fg-3); }
 /* a worker whose dispatch failed: a red row, its word with a cross; and the legend's dot, crossed as the one in the sky */
@@ -134,6 +137,13 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .card .st.failed b { color: var(--bad); }
 .dot.fail { width: 11px; height: 11px; vertical-align: -1px; background: var(--bad-mark); position: relative; }
 .dot.fail::before { content: "✕"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--bad-cross); font-size: 8px; font-weight: 700; font-style: normal; line-height: 1; }
+/* a bot is hovered (orbit.js lightRail): its workers' rows keep their light and get a bar, the rest dims, what waits on you least */
+.rail-row, .rail-card h4, .rail-card .from, .rail-card .planet-thumb { transition: opacity 160ms ease-out; }
+.reduced .rail-row, .reduced .rail-card h4, .reduced .rail-card .from, .reduced .rail-card .planet-thumb { transition: none; }
+.rail[data-lit] .rail-row:not([data-lit]), .rail[data-lit] .rail-card:not(:has(.rail-row[data-lit])) :is(h4, .from, .planet-thumb) { opacity: 0.35; }
+.rail[data-lit] .rail-row.need:not([data-lit]) { opacity: 0.6; }
+.rail-row.stuck[data-lit] canvas, .rail-row.stuck[data-lit] .task { opacity: 1; }
+.rail-row[data-lit] { box-shadow: inset 2px 0 0 var(--bot-working); }
 /* To-do beads (design cards concept 2, 2026-12-19): a row's second line and the hover card. One bead per step: filled done, ringed
    now (in the row's state colour: cyan working, amber stuck or needs you), empty to go, dashed added later. Nothing here moves. */
 .rail-row .todo-line { position: absolute; left: 44px; right: 10px; bottom: 5px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); min-width: 0; }
@@ -172,20 +182,28 @@ header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min
 .rail-btn[hidden] { display: none; }
 .moon-key { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px dashed var(--key-moon); margin-right: 5px; vertical-align: -1px; position: relative; }
 .moon-key::after { content: ""; position: absolute; right: -2px; top: -2px; width: 3px; height: 3px; border-radius: 50%; background: var(--key-speck); }
-.dock-key { display: inline-block; width: 14px; height: 7px; margin-right: 6px; vertical-align: 0; border-top: 1.5px solid var(--key-dock); border-radius: 50% 50% 0 0; }
-.cable-key { display: inline-flex; align-items: center; margin-right: 6px; vertical-align: -2px; font-style: normal; }
-.cable-key::before { content: ""; width: 14px; height: 2px; background: var(--key-cable); }
-.slack-key { display: inline-block; width: 16px; height: 6px; margin-right: 6px; border-bottom: 2px dashed var(--key-slack); border-radius: 0 0 50% 50%; position: relative; }
-.slack-key::after { content: ""; position: absolute; right: -4px; top: -3px; width: 5px; height: 5px; border-radius: 50%; background: var(--hot-mark); }
-.cable-key b { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--key-badge-line); color: var(--key-badge); font-size: 10px; font-weight: 600; }
+/* the bots' marks as the canvas draws them (bots.js openRing, waitRing, drawMark) */
+.ring-key { box-sizing: border-box; display: inline-block; width: 16px; height: 16px; vertical-align: -3px; border: 2px solid var(--key-bot); border-right-color: transparent; border-radius: 50%; position: relative; }
+.ring-key.wait { border-color: var(--hot-mark); }
+.ring-key.wait::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--hot-mark); }
+.crew-key { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); background: var(--key-bot); position: relative; font-style: normal; }
+.crew-key.stuck { background: transparent; border: 2px solid var(--hot-mark); }
+.crew-key.need { background: var(--hot-mark); }
+.crew-key.need::after { content: ""; position: absolute; inset: -5px; border: 1.5px solid var(--hot-mark); border-radius: 50%; }
+.crew-key.failed { width: 11px; height: 11px; margin: 0 2px; background: var(--bad-mark); }
+.crew-key.failed::before { content: "✕"; transform: rotate(-45deg); color: var(--bad-cross); font-size: 8px; font-weight: 700; line-height: 1; }
+.crew-key.count { width: 14px; height: 14px; margin: 0; }
+.crew-key.count b { transform: rotate(-45deg); color: var(--bad-cross); font-size: 10px; font-weight: 700; line-height: 1; }
+.star-key b { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; background: var(--star-fire) radial-gradient(circle, var(--star-hot) 25%, var(--star-fire) 85%); box-shadow: 0 0 5px var(--star-fire); color: var(--star-ink); font-size: 10px; font-weight: 700; }
 
-/* Orbit 1.3: the decide-now drawer (panel/decide.js). Closed: a slim amber edge tab on the left of the sky, 26 x 128 px, no glow, no
-   pulse. Open: a drawer from the left, about 30% of the sky wide (set by orbit.js), as tall as its content. */
-.decide-tab { position: absolute; left: 0; top: 50%; z-index: 4; width: 26px; height: 128px; margin-top: -64px; padding: 10px 0 0; display: flex; flex-direction: column; align-items: center; gap: 10px; background: var(--tab); border: 1px solid var(--tab-line); border-left: 0; border-radius: 0 8px 8px 0; color: var(--amber); font: inherit; cursor: pointer; }
-.decide-tab[hidden] { display: none; }
-.decide-tab b { font-size: 14px; font-weight: 700; line-height: 1; }
-.decide-tab span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; color: var(--tab-word); white-space: nowrap; }
-.decide-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The star in the middle (panel/star.js): the canvas draws it, and takes the pointer. This button lies on it for the keyboard and a screen
+   reader, placed by orbit.js placeStar. */
+.star { position: absolute; z-index: 4; margin: 0; padding: 0; background: transparent; border: 0; border-radius: 50%; pointer-events: none; }
+.star[hidden] { display: none; }
+.star:focus-visible { outline: 2px solid var(--fg-1); outline-offset: 2px; }
+/* Orbit 1.3: the decide-now drawer (panel/decide.js): from the left, about 30% of the sky wide (set by orbit.js), as tall as its content.
+   It takes the focus itself when the star opens it, so its keys work; the focused card has the edge that shows it. */
+.decide:focus { outline: none; }
 .decide { position: absolute; left: 0; top: 0; z-index: 5; display: flex; flex-direction: column; max-height: 100%; padding: 12px 12px 10px; background: var(--drawer); border: 1px solid var(--drawer-line); border-left: 0; border-top: 0; border-radius: 0 0 12px 0; box-shadow: var(--shadow-card); }
 .decide[hidden] { display: none; }
 /* only the list scrolls; its bottom edge fades while more is below (orbit.js markMore), and a card scrolled to stays clear of the fade */

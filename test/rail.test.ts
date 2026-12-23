@@ -26,7 +26,7 @@ test('cards: one card per project with workers out, every worker once, in its bo
   assert.equal(cards[0].since, T - 60_000) // the earliest live worker of the card
 })
 
-test('cards: a worker whose project is not drawn has no card (it stays a moon round its bot); a done one is listed, after the live', () => {
+test('cards: a worker whose project is not drawn has no card; a done one is listed, after the live', () => {
   const bots = [bot('sf', 'Atlas', [astro('d', 'p:sf', 'done', T - 5_000), astro('gone', 'p:hidden'), astro('a', 'p:sf', 'needs-you')])]
   const cards = R.cards(bots, (id: string) => (id === 'p:sf' ? 'Atlas' : null))
   assert.deepEqual(cards.map((c: any) => c.workers.map((w: any) => [w.id, w.state])), [[['a', 'needs-you'], ['d', 'done']]])
@@ -34,8 +34,8 @@ test('cards: a worker whose project is not drawn has no card (it stays a moon ro
 })
 
 // The Beads trial (2026-12-21): a worker in a worktree whose project the sky does not draw (hidden in Orca's sidebar) comes as
-// bots[].offSky (planet null, project its project's name). It is no astronaut and no cable, but the rail still names it, with its list.
-test('cards: an off-sky worker gets a card named for its project, its row carrying its to-do list; no cable, and the header counts it', () => {
+// bots[].offSky (planet null, project its project's name). It is no astronaut, but the rail still names it, with its list.
+test('cards: an off-sky worker gets a card named for its project, its row carrying its to-do list; the header counts it', () => {
   const todo = { source: 'beads', items: [{ id: 'orb-lra.9', text: 'Claimed', state: 'now', added: null }], nowSince: T - 1000, finishedAt: null }
   const off = { id: 'w9', label: 'Beads trial', state: 'working', since: T - 60_000, progressAt: T - 1000, workspaceId: 'repo-1::/x/hammerhead', planet: null, project: 'orbit-panel', terminalId: 't-9', todo }
   const bots = [{ ...bot('mm', 'Map Maker', [astro('a', 'p:sf')]), offSky: [off] }]
@@ -43,16 +43,6 @@ test('cards: an off-sky worker gets a card named for its project, its row carryi
   assert.deepEqual(cards.map((c: any) => [c.planet, c.name, c.offSky === true, c.workers.map((w: any) => w.id)]), [['p:sf', 'Atlas', false, ['a']], ['off:orbit-panel', 'orbit-panel', true, ['w9']]])
   assert.deepEqual(cards[1].workers[0].todo, todo)
   assert.equal(R.workersOut(cards), 2)
-  assert.deepEqual(R.cables(bots, (id: string) => id === 'p:sf').map((c: any) => [c.planet, c.n]), [['p:sf', 1]])
-})
-
-test('cables: one per bot, to the drawn planet with most of its live workers, counting all its live drawn workers; none for done-only', () => {
-  const bots = [
-    bot('sf', 'Atlas', [astro('b', 'p:ops'), astro('a1', 'p:sf'), astro('a2', 'p:sf'), astro('d', 'p:sf', 'done')]),
-    bot('old', 'Old', [astro('d2', 'p:sf', 'done')], 'idle')
-  ]
-  assert.deepEqual(R.cables(bots, () => true), [{ bot: 'sf', planet: 'p:sf', n: 3, stuck: 0 }])
-  assert.deepEqual(R.cables(bots, (id: string) => id !== 'p:sf'), [{ bot: 'sf', planet: 'p:ops', n: 1, stuck: 0 }])
 })
 
 // The sky before concept 3 (orbit.js resize): an ellipse no wider than it is tall, fitted to the short side of the whole panel.
@@ -66,16 +56,20 @@ const oldFit = (w: number, h: number) => {
 // How much of the system's own box the bezel (REACH) fills on screen; flat: how much the view angle flattens the plane (tilt.js).
 const fill = (f: any, w: number, h: number, flat: number) => ({ x: (REACH * f.sx) / ((w - f.railW) / 2), y: (REACH * f.sy * flat) / (h / 2) })
 
-test('fit: a sidebar (400-800 px) is drawn exactly as before, with the rail behind a toggle', () => {
+// Since 2026-12-22 (the planets' shared orbits fill the panel's shape) a sidebar's sky is as tall as the panel; before, it was 1.35 times its
+// width at most.
+test('fit: a sidebar (400-800 px) is filled from edge to edge, top to bottom too, with the rail behind a toggle; a very tall one keeps to 2.6 times its width', () => {
   for (const [w, h] of [[360, 640], [440, 900], [600, 900], [800, 1000], [832, 954]])
     for (const flat of [1, 0.64]) {
       const f = R.fit(w, h, flat, true)
       assert.equal(f.docked, false, `${w}`)
       assert.equal(f.railW, 0)
       assert.equal(f.cx, w / 2)
-      const o = oldFit(w, h)
-      assert.ok(Math.abs(f.sx - o.sx) < 1e-9 && Math.abs(f.sy - o.sy) < 1e-9, `${w}x${h}`)
+      assert.ok(Math.abs(f.sx * VIEW - w) < 1e-9 && Math.abs(f.sy * VIEW - h) < 1e-9, `${w}x${h}: ${f.sx * VIEW} x ${f.sy * VIEW}`)
     }
+  const tall = R.fit(300, 1000, 1, true)
+  assert.ok(Math.abs(tall.sx * VIEW - 300) < 1e-9 && Math.abs(tall.sy * VIEW - 780) < 1e-9, `${tall.sx * VIEW} x ${tall.sy * VIEW}`)
+  assert.ok(oldFit(440, 900).sy * VIEW < 600, 'control: the fit before left a third of a 440 x 900 panel empty')
 })
 
 test('fit: a big monitor docks the rail at about a third and fills the rest edge to edge, at any view angle (old fit: about half the height)', () => {
@@ -144,7 +138,7 @@ test('bad controls: rows that ignore their index share one spot, and a layout ke
   assert.ok(railFaults(cs, byBot).some((f) => f.includes('has 0 rows')))
 })
 
-// ---------------------------------------------------------------- stuck workers (the slack cable, 2026-12-19)
+// ---------------------------------------------------------------- stuck workers (2026-12-19)
 // A worker is stuck when it is working and its progressAt (src/bots.ts: the newest transcript write, status change or start) is the gear's
 // "Stuck after" (20 min by default) or more ago. needs-you and done are never stuck: a wait is the person's, not the worker's.
 const MIN = 60_000
@@ -166,12 +160,10 @@ test('cards: a stuck row moves to the top of its card with its quiet time; the r
   assert.deepEqual(cs[0].workers.map((w: any) => [w.id, w.quiet ?? null]), [['a3', 31 * MIN], ['a1', null], ['a2', null]])
 })
 
-test('cables: each counts its stuck workers; stuckBots lists every stuck worker with its bot (docked ones too), longest first', () => {
+test('stuckBots lists every stuck worker with its bot (one on its bot\'s own project too), longest first', () => {
   const bots = [
     bot('q', 'Tally', [quietFor('q1', 'p:mem', 42)]),
     { ...bot('sf', 'Atlas', [quietFor('s1', 'p:sf', 31), quietFor('s2', 'p:sf', 1)]), projects: [{ id: 'sf', name: 'Atlas', planet: 'p:sf' }] }
   ]
-  const cs = R.cables(bots, () => true, T, 20 * MIN)
-  assert.deepEqual(cs.map((c: any) => [c.bot, c.n, c.stuck]), [['q', 1, 1]]) // Atlas is docked at home: no cable
   assert.deepEqual(R.stuckBots(bots, T, 20 * MIN).map((s: any) => [s.bot, s.id, s.quiet]), [['q', 'q1', 42 * MIN], ['sf', 's1', 31 * MIN]])
 })

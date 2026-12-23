@@ -1,6 +1,5 @@
 // Concept 3 in the real panel (helpers/panel-vm.ts): on a big monitor the system fills the left and the "Out working" rail docks on the
-// right; in the sidebar the rail waits behind a toggle. Workers are rows in the rail, never astronauts in the sky; the sky shows one cable
-// per busy bot with a count, and a person's own agents sit on the far side of the planet from that cable. Each rule has a bad control.
+// right; in the sidebar the rail waits behind a toggle. Workers are rows in the rail. Each rule has a bad control.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -35,8 +34,8 @@ test('big monitor: the rail docks on the right, and every planet, bot and planet
   assert.ok(sw > 1920 * 0.6 && sw < 1920 * 0.76, `${sw}`)
   for (let t = 0; t < 900; t += 23) {
     p.frame(t)
-    const out = json(p, `S.bodies.filter(b => b.kind === 'planet' || (b.kind === 'bot' && b.where !== 'rim')).flatMap(b => {
-      const x = scrX(b.x), r = b.kind === 'planet' ? rpx(b.size) : OrbitBots.drawnReachOf(b.bot.kind, b.botSize * b.scale, sxOf(), OrbitBots.isBusy(b.bot.state)) * sxOf()
+    const out = json(p, `S.bodies.filter(b => b.kind === 'planet' || b.kind === 'bot').flatMap(b => {
+      const x = scrX(b.x), r = b.kind === 'planet' ? rpx(b.size) : OrbitBots.seatReach(b.bot.kind, b.botSize * b.scale * sxOf(), S.seats.get(b.id), NEED.bot(b.bot))
       const bad = []
       if (x + r > ${sw} + 0.5 || x - r < -0.5) bad.push(b.id + ' at ' + Math.round(x) + '±' + Math.round(r))
       if (b.kind === 'planet' && b.labA > 0.02) { const tw = b.label.length * FONT_PLANET * 0.55; if (b.lx + tw / 2 > ${sw} + 0.5) bad.push(b.id + ' name') }
@@ -55,19 +54,6 @@ test('big monitor at the 50 degree view: the tipped system fills its box top to 
 })
 
 // ---------------------------------------------------------------- workers: the rail, not the sky
-
-test('no worker is an astronaut in the sky: each busy bot draws one cable to its planet with its live count on a badge', async () => {
-  const p = await sky(...BIG)
-  assert.deepEqual(json(p, `S.bodies.filter(b => b.kind === 'astro').length`), 0)
-  assert.deepEqual(json(p, `S.cables.map(c => [c.bot, c.planet, c.n])`), [
-    ['lead', 'p:p-1', 2],
-    ['sales', 'p:p-3', 3]
-  ])
-  p.log.length = 0
-  p.frame(41)
-  const texts = p.log.filter((c) => c[0] === 'fillText').map((c) => c[1])
-  assert.ok(texts.includes('2') && texts.includes('3'), 'the two count badges')
-})
 
 test('the rail: one card per busy project, one row per worker at its own spot; a click on a row focuses that worker', async () => {
   const p = await sky(...BIG)
@@ -133,33 +119,6 @@ test('bad control: a rail keyed by bot misses workers (caught)', async () => {
   assert.notDeepEqual((json(p, `[...S.railRows.keys()]`) as string[]).sort(), ['l1', 'l2', 's1', 's2', 's3'])
 })
 
-// ---------------------------------------------------------------- agents away from the cable
-
-// For each planet with a cable, the least angle between the cable's direction and any of its own agents, over 40 clocks.
-function closest(p: Panel): number {
-  let least = Math.PI
-  for (let t = 0; t < 900; t += 23) {
-    p.frame(t)
-    least = Math.min(least, p.run(`Math.min(...S.cables.flatMap(c => {
-      const pl = S.byId.get(c.planet), bot = S.byId.get('bot:' + c.bot)
-      const toward = Math.atan2(bot.y - pl.y, bot.x - pl.x)
-      return S.bodies.filter(b => b.kind === 'moonlet' && rootOf(b) === pl).map(b => {
-        const d = Math.abs(Math.atan2(b.y - pl.y, b.x - pl.x) - toward) % (2 * Math.PI)
-        return Math.min(d, 2 * Math.PI - d)
-      })
-    }))`) as number)
-  }
-  return least
-}
-test('a busy planet keeps its own agents on the side away from the bot cable (2 and 3 agents, 40 clocks)', async () => {
-  const p = await sky(...BIG)
-  assert.ok(closest(p) > Math.PI / 2, `${closest(p)}`)
-})
-test('bad control: agents left on their orbit wander under the cable', async () => {
-  const p = await sky(...BIG, edit('orbit.js', 'if (away.has(b.parent.id)) {', 'if (false) {'))
-  assert.ok(closest(p) < Math.PI / 2)
-})
-
 // ---------------------------------------------------------------- the sidebar
 
 test('sidebar (440 px): the rail waits behind a toggle that names the count, and opens over the sky', async () => {
@@ -180,44 +139,12 @@ test('sidebar (440 px): the rail waits behind a toggle that names the count, and
 test('the legend names workers, agents and subagent moons in words', () => {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   const t = (/<footer id="legend"[^>]*>([\s\S]*?)<\/footer>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, ' ')
-  for (const w of ['agent', 'subagent moon', 'worker', 'away from home', 'bound to']) assert.ok(t.includes(w), `${w} in ${t}`)
+  for (const w of ['agent', 'subagent moon', 'bot at work: an open ring', 'closed amber ring', 'diamond = a worker', 'more than four workers', 'hollow amber diamond', 'a worker that failed']) assert.ok(t.includes(w), `${w} in ${t}`)
 })
 
 test('no large soft glow stars in the sky (they read as moons at this size)', async () => {
   const p = await sky(...BIG)
   assert.equal(p.run('back.near'), undefined)
-})
-
-// The first real shot (2026-12-18, 1599 px): a parked bot sat so close to its planet that the cable was a stub and its badge sat on the
-// bot's hub, touching the planet. The badge sits on the bot's busy ring where the cable leaves it (the design mock), and bare cable
-// shows between the badge and the planet.
-async function badgeFaults(w: number, h: number, mutate?: Mutate): Promise<{ onPlanet: number; offRing: number }> {
-  const p = await sky(w, h, mutate)
-  let onPlanet = -Infinity
-  let offRing = 0
-  for (let t = 0; t < 900; t += 23) {
-    p.frame(t)
-    const r = p.run(`S.cableAt.map(c => {
-      const ring = OrbitBots.keepOf(c.o.bot.kind, c.o.botSize * c.o.scale, sxOf()) / 1.2 * sxOf()
-      return [rpx(c.p.size) + BADGE_R + 4 - Math.hypot(c.bx - scrX(c.p.x), c.by - scrY(c.p.y)), Math.abs(Math.hypot(c.bx - scrX(c.o.x), c.by - scrY(c.o.y)) - ring)]
-    })`) as number[][]
-    for (const [a, b] of r) {
-      onPlanet = Math.max(onPlanet, a)
-      offRing = Math.max(offRing, b)
-    }
-  }
-  return { onPlanet, offRing }
-}
-test('a cable badge sits on its bot ring, with bare cable between it and the planet (1920 and 440 px, 40 clocks)', async () => {
-  for (const [w, h] of [BIG, SIDE]) {
-    const f = await badgeFaults(w, h)
-    assert.ok(f.onPlanet <= 0 && f.offRing < 1e-6, `${w}: ${JSON.stringify(f)}`)
-  }
-})
-// The old room (an astronaut height) no longer runs a badge into its planet whatever else: the layout pass (layout.js) keeps the bot's
-// wings and ring, and its badge, off every planet (test/layout-overlap.test.ts holds that, with its bad controls).
-test('bad control: a badge half way along the cable leaves the ring', async () => {
-  assert.ok((await badgeFaults(...BIG, edit('orbit.js', 'bx: ox + ux * ring, by: oy + uy * ring', 'bx: (hx + ex) / 2, by: (hy + ey) / 2'))).offRing > 1)
 })
 
 // ---------------------------------------------------------------- a quiet sky with no bots

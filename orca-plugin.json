@@ -2,31 +2,31 @@
   "manifestVersion": 2,
   "id": "orbit-panel",
   "name": "Orbit",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": { "name": "Brooks Johnson" },
   "license": "MIT",
   "repository": "https://github.com/bdJohnson72/orbit-panel",
   "homepage": "https://github.com/bdJohnson72/orbit-panel",
-  "description": "A calm sky of your Orca agents, by night or by day: a planet per project, a dot per agent, and amber on anything that waits on you. Answer your bots, see who is out working and count what got done.",
+  "description": "A calm sky of your Orca agents: a planet per project, a light per agent, and a star in the middle that burns with the number of questions waiting on you. Click it to answer, see who is out working and count what got done.",
   "cover": {
     "path": "assets/cover.jpg",
-    "alt": "Orbit at night: planets are projects, the lights round them agents, amber rings mark three bots waiting for an answer, and a rail lists who is out working"
+    "alt": "Orbit at night: planets circle a burning star that says 3, and its card reads 3 questions wait on you. Three bots at the edge wear amber rings"
   },
   "screenshots": [
     {
       "path": "assets/light.jpg",
-      "alt": "The light sky, with the same planets, bots and rail on a pale blue day",
-      "caption": "Day or night: the sky follows Orca's theme, or holds the one you choose"
+      "alt": "The light sky. A bot at the edge with an amber ring is hovered, and its card shows the question it asks: roll back the 02:10 deploy, or hold?",
+      "caption": "An amber ring is a bot asking you something. By day or by night, as Orca's theme is"
     },
     {
       "path": "assets/decide.jpg",
-      "alt": "The decide drawer open: Hold is picked for the oldest question, with an undo link, and two more bots wait below",
-      "caption": "Decide: pick, undo for 6 seconds, and stay where you are"
+      "alt": "The drawer is open beside the star: Hold is picked for the oldest question, with an undo link, and two more bots wait below",
+      "caption": "Click the star to answer: pick, undo for 6 seconds, and stay where you are"
     },
     {
-      "path": "assets/history.jpg",
-      "alt": "The sun's card and the foot of the rail both say 12 finished today, 340 since Nov 3",
-      "caption": "What got done, counted across restarts and kept on your computer"
+      "path": "assets/crew.jpg",
+      "alt": "A bot is hovered: the planets its three workers are on and their rows in the rail stay lit, and the rest is dim. The star is calm and white",
+      "caption": "Hover a bot to see where its workers are. A calm white star: nothing waits on you"
     },
     {
       "path": "assets/todo.jpg",

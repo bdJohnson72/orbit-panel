@@ -673,7 +673,7 @@ test('astronauts, control: a worker whose workspace matches no visible workspace
   assert.deepEqual(mw.astronauts, [])
   assert.ok(mw.subs.some((x: any) => x.id === 'ctx_a1'))
 })
-// The slack cable (2026-12-19): a worker's progress is its session transcript's last write (a stat; the file is not read). Shop's agent
+// Stuck workers (2026-12-19): a worker's progress is its session transcript's last write (a stat; the file is not read). Shop's agent
 // (session s-1) changed state at stateStartedAt; its transcript's mtime is set past every other sign in the fixtures, so it must be progressAt.
 test('astronauts: progressAt is the worker\'s session transcript mtime when newer than its status change; stuckAfter (default 20) is in settings', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'orbit-stuck-'))

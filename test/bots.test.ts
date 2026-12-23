@@ -320,7 +320,7 @@ test('astronautsOf, controls: no workspace, an unknown one, an undrawn one, or a
   assert.deepEqual(astronautsOf([wk('a', undefined), wk('b', 'repo::/dev/other'), wk('c', 'repo::/dev/trees/gone'), sub], homesFx), [])
 })
 
-// ---- stuck workers (the slack cable, 2026-12-19): an astronaut's progressAt is the newest sign it moved: its dispatch start, a status
+// ---- stuck workers (2026-12-19): an astronaut's progressAt is the newest sign it moved: its dispatch start, a status
 // change of an agent in its worktree (agents.list stateStartedAt) or a write to that agent's session transcript (its mtime, activeAt)
 test('astronautsOf: progressAt is the newest of the dispatch start, an agent status change and a transcript write in its worktree', () => {
   const homes: WsHome[] = [

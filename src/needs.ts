@@ -6,7 +6,7 @@
 //             its last reply asked the person something and they have not opened its chats since (asked and unread)
 //   an item   an Orca bot item that waits on the person (decide.ts waitsFromItems): the decide drawer's card
 // One entry is one row of the decide drawer (1.5, waitingOn): a bot with an open item is counted by the item, not a second time by itself, so
-// the header, scoreboard, edge tab, drawer and status bar all show this list's length.
+// the header, scoreboard, star, drawer and status bar all show this list's length.
 // test/fixtures/needs-parity.json pins every case. The second-screen tab no longer has a mirror of this (P1, 2026-12-21): it serves this worker's
 // own orbit.snapshot.
 import type { Wait } from './decide.ts'

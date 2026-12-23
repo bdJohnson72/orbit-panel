@@ -1,4 +1,4 @@
-// One honest count (1.5, 2026-12-22): the scoreboard, the edge tab and the drawer's head all say "waiting" with the same number, and it is
+// One honest count (1.5, 2026-12-22): the scoreboard, the star and the drawer's head all say "waiting" with the same number, and it is
 // the number of rows in the drawer. A bot and its own open item count once. A blocked agent, or a bot that asks with no item, has a plain
 // row with "Open chat". src/needs.ts waitingOn makes the list; the status bar's half is in decide-worker.test.ts.
 import assert from 'node:assert/strict'
@@ -40,9 +40,11 @@ const tree = (e: any): any[] => [e, ...(e.children ?? []).flatMap(tree)]
 const inDrawer = (p: Panel) => tree(p.run(`$('decide')`))
 const rows = (p: Panel) => inDrawer(p).filter((e) => e.dataset?.card)
 const words = (e: any) => tree(e).map((x) => x.textContent).filter(Boolean).join(' | ')
+/** The number on the star, as the last frame drew it: the bold text in the middle of the sky. */
+const starSays = (p: Panel) => Number(p.log.filter((c) => c[0] === 'fillText' && Math.hypot(Number(c[2]) - p.run('S.cx'), Number(c[3]) - p.run('S.h / 2')) < 1.5).at(-1)?.[1])
 const counts = (p: Panel) => ({
   score: parseInt(p.run(`$('score-waiting')`).textContent, 10),
-  tab: Number(p.run(`$('decide-n')`).textContent),
+  star: starSays(p),
   head: inDrawer(p).find((e) => e.className === 'dtop-n').textContent,
   rows: rows(p).length
 })
@@ -51,11 +53,11 @@ const click = async (e: any) => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
 }
 
-for (const theme of ['dark', 'light'] as const) for (const w of [440, 800, 1600]) test(`one count, ${theme} ${w} px: scoreboard, edge tab and drawer head say the number of rows`, async () => {
+for (const theme of ['dark', 'light'] as const) for (const w of [440, 800, 1600]) test(`one count, ${theme} ${w} px: scoreboard, star and drawer head say the number of rows`, async () => {
   const p = await load(sky().s, w, theme)
-  assert.equal(p.run(`$('decide-tab').hidden`), false)
   p.key('d')
-  assert.deepEqual(counts(p), { score: 5, tab: 5, head: '5 waiting', rows: 5 })
+  p.frame(10)
+  assert.deepEqual(counts(p), { score: 5, star: 5, head: '5 waiting', rows: 5 })
 })
 
 test('order: oldest first, plain rows among the items; the oldest item is the full card and the focus', async () => {
@@ -98,12 +100,12 @@ test('read-only (the second screen): a plain row counts and shows, with no Open 
   assert.ok(!inDrawer(p).some((e) => e.dataset?.act === 'chat'))
 })
 
-for (const w of [440, 800, 1600]) test(`bots off, ${w} px: a blocked agent still has the tab and a plain row (control: nothing waits, no tab, and the sky fits as before)`, async () => {
+for (const w of [440, 800, 1600]) test(`bots off, ${w} px: a blocked agent is on the star and has a plain row (control: nothing waits, no number, and the sky fits as before)`, async () => {
   const x = sky(false)
   const p = await load(x.s, w)
-  assert.equal(p.run(`$('decide-tab').hidden`), false)
   p.key('d')
-  assert.deepEqual(counts(p), { score: 1, tab: 1, head: '1 waiting', rows: 1 })
+  p.frame(10)
+  assert.deepEqual(counts(p), { score: 1, star: 1, head: '1 waiting', rows: 1 })
   assert.equal(inDrawer(p).filter((e) => e.className === 'dkeys').length, 0) // no item, nothing for 1 2 3 to pick
   p.key('1') // and no key throws
   p.key('ArrowRight')
@@ -111,7 +113,7 @@ for (const w of [440, 800, 1600]) test(`bots off, ${w} px: a blocked agent still
   const fit = p.run('[S.cx, S.sx, S.sy].join()')
   x.a.state = 'working'
   const q = await load(x.s, w)
-  assert.equal(q.run(`$('decide-tab').hidden`), true)
+  assert.ok(Number.isNaN(starSays(q)))
   assert.equal(q.run('[S.cx, S.sx, S.sy].join()'), fit)
 })
 

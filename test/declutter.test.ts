@@ -1,6 +1,5 @@
-// Declutter (real Orca shot, 2026-12-16, "looking very cluttered"): two bots parked by neighbouring planets piled their stations and wings
-// on each other, a bot label ran off the left edge, and eight idle bots on the outer ring were drawn at full size. The real panel under
-// node (helpers/panel-vm.ts), over the same sweep as the parked-edge test (two widths, 40 clocks each). Each rule has a bad control.
+// Declutter (real Orca shot, 2026-12-16, "looking very cluttered"): a bot label ran off the left edge, and eight idle bots on the outer ring
+// were drawn at full size. The real panel under node (helpers/panel-vm.ts), at two widths, 40 clocks each. Each rule has a bad control.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -18,11 +17,11 @@ const orbitWith = (from: string, to: string): Mutate => (name, src) => {
 type Frame = {
   w: number
   h: number
-  bots: Array<{ id: string; where: string; state: string; x: number; y: number; reach: number; scale: number }>
+  bots: Array<{ id: string; scale: number }>
   labels: Array<{ id: string; l: number; r: number; t: number; b: number }>
   drawn: Array<{ id: string; u: number; want: number }>
 }
-/** Every frame of the sweep: each bot's place and drawn reach on screen, each bot label's box, and the u each bot was drawn with. */
+/** Every frame of the sweep: each bot's scale, each bot label's box, and the u each bot was drawn with. */
 async function sweep(mutate?: Mutate): Promise<Frame[]> {
   const out: Frame[] = []
   for (const [w, h] of [[440, 900], [800, 1000]]) {
@@ -41,12 +40,11 @@ async function sweep(mutate?: Mutate): Promise<Frame[]> {
         h,
         ...JSON.parse(p.run(`JSON.stringify((() => {
           const bodies = S.bodies.filter(b => b.kind === 'bot')
-          const bots = bodies.map(b => ({ id: b.id, where: b.where, state: b.bot.state, x: scrX(b.x), y: scrY(b.y), scale: b.scale,
-            reach: OrbitBots.drawnReachOf(b.bot.kind, b.botSize * b.scale, sxOf(), OrbitBots.isBusy(b.bot.state)) * sxOf() }))
+          const bots = bodies.map(b => ({ id: b.id, scale: b.scale }))
           const labels = [...S.botLabs.entries()].map(([id, L]) => ({ id, l: L.x - L.pw / 2, r: L.x + L.pw / 2, t: L.y - FONT_BOT - 2, b: L.y - FONT_BOT - 2 + L.ph }))
           const drawn = __drawn.map(d => {
             const b = bodies.find(b => Math.abs(scrX(b.x) - d.x) < 1e-6 && Math.abs(scrY(b.y) - d.y) < 1e-6)
-            return { id: b ? b.id : '?', u: d.u, want: sxOf() * (b && b.where === 'rim' ? OrbitBots.RIM_SCALE ?? 0.5 : b ? b.scale : 1) }
+            return { id: b ? b.id : '?', u: d.u, want: sxOf() * 0.375 }
           })
           return { bots, labels, drawn }
         })())`))
@@ -55,9 +53,6 @@ async function sweep(mutate?: Mutate): Promise<Frame[]> {
   }
   return out
 }
-
-// Two bots parked by neighbouring planets keeping their drawings apart is the generic overlap test's now (test/layout-overlap.test.ts:
-// every pair of drawn things, with its bad controls).
 
 const outside = (f: Frame) => f.labels.filter((L) => L.l < 0 || L.r > f.w || L.t < 0 || L.b > f.h)
 test('every bot label stays wholly inside the canvas (two widths, 40 clocks each)', async () => {
@@ -73,27 +68,22 @@ test('bad control: labels placed with no panel edge (the layout pass told of non
 })
 const LABEL_PANEL = 'const lab = { panel: S.zoomId ? null : panel,'
 
-test('idle and paused bots on the rim are drawn at RIM_SCALE (three quarters of the old half size, concept 2); parked bots keep their size; only a rim bot running a subagent is labelled (two widths, 40 clocks each)', async () => {
+test('every bot is drawn at RIM_SCALE (three quarters of the old half size, concept 2), at work too; only one at work is labelled (two widths, 40 clocks each)', async () => {
   const frames = await sweep()
-  let rim = 0
+  let seen = 0
   for (const f of frames) {
-    for (const b of f.bots.filter((b) => b.where === 'rim')) {
-      assert.ok(b.state === 'idle' || b.state === 'paused', b.id)
-      assert.equal(b.scale, 0.375, b.id)
-      rim++
-    }
+    for (const b of f.bots) assert.equal(b.scale, 0.375, b.id)
+    seen += f.bots.length
     for (const d of f.drawn) assert.ok(Math.abs(d.u - d.want) < 1e-9, `${d.id} drawn at u ${d.u}, want ${d.want}`)
-    const rimIds = new Set(f.bots.filter((b) => b.where === 'rim').map((b) => b.id))
-    assert.deepEqual(f.labels.filter((L) => rimIds.has(L.id)).map((L) => L.id), ['bot:r2']) // its subagent is work in flight (subagents-panel test)
-    assert.ok(f.bots.filter((b) => b.where === 'park').every((b) => b.scale > 1.3))
+    assert.deepEqual(f.labels.map((L) => L.id).sort(), ['bot:lead', 'bot:r2', 'bot:sales']) // r2: its subagent is work in flight (subagents-panel test)
   }
-  assert.ok(rim >= 600, `${rim}`)
+  assert.ok(seen >= 800, `${seen}`)
 })
 
-test('bad control: rim bots drawn at full size fail the rim rule', async () => {
+test('bad control: rim bots drawn at full size fail that rule', async () => {
   const full = await sweep(orbitWith(RIM_SET, RIM_FULL))
-  assert.ok(full.some((f) => f.bots.some((b) => b.where === 'rim' && b.scale !== 0.375)))
+  assert.ok(full.some((f) => f.bots.some((b) => b.scale !== 0.375)))
   assert.ok(full.some((f) => f.drawn.some((d) => Math.abs(d.u - d.want) > 1e-9)))
 })
-const RIM_SET = 'OrbitBots.RIM_SCALE, dt)'
-const RIM_FULL = '1, dt)'
+const RIM_SET = 'scale: OrbitBots.RIM_SCALE, bot'
+const RIM_FULL = 'scale: 1, bot'

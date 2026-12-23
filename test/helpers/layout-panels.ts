@@ -12,6 +12,10 @@ export const edit = (file: string, from: string, to: string): Mutate => (name, s
   return src.split(from).join(to)
 }
 
+/** The pass with no memory of where a label was: each takes the best spot of the moment, as before 2026-12-22. */
+export const forgets = edit('layout.js', '    if (!it.was) return null\n', '    return null\n')
+export const both = (...m: Mutate[]): Mutate => (name, src) => m.reduce((s, f) => f(name, s), src)
+
 /** The frame at clock t, after the second before it ran as on screen (ten frames 0.1 s apart, so a name the pass hid has faded as it
  * would), with only that frame in the canvas recording. A label drawn too faint to see (alpha under 0.15) is not a box. */
 export function at(p: Panel, t: number) {

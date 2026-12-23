@@ -4,7 +4,7 @@
 //   twinkle:    a few brighter stars that breathe slowly (4 to 9 s), one with a soft cross glint
 //   meteor:     now and then (about once a minute or two) a faint blue-white streak crosses the far sky
 //   belt:       an asteroid belt between two planet orbits, one sprite turned slowly with the plane
-//   trail:      a soft fading arc behind a busy planet along its orbit
+//   trail:      a soft fading arc behind a busy planet along its orbit, one sprite laid on the orbit
 //   corona:     soft streamers round the sun, turning slowly, and three loops at its edge that swell and fade (20 to 40 s)
 //   air:        a thin lit rim of atmosphere on the sun-facing side of each planet
 //   rings:      some planets wear a ring (look.js, from the project-id hash); its back half draws behind the ball, its front half over it
@@ -251,10 +251,10 @@
   // ------------------------------------------------------------ asteroid belt
 
   // Where the belt goes: between the two planet orbits nearest the middle of the list, as a radius and a width in world units.
-  // Fewer than three planets: no belt.
+  // A single orbit: no belt.
   function beltOf(orbits) {
     const rs = [...new Set(orbits)].sort((a, b) => a - b)
-    if (rs.length < 3) return null
+    if (rs.length < 2) return null
     const k = Math.floor(rs.length / 2)
     const a = rs[k - 1]
     const b = rs[k]
@@ -316,20 +316,43 @@
 
   // ------------------------------------------------------------ orbit trail behind a busy planet
 
-  // o: { g, cx, cy, rx, ry, ang (the planet's angle on its orbit), col, alpha }
+  // The arc is one sprite, drawn on a circle and laid on the orbit's ellipse (as the belt is), so a frame copies it once for each planet.
+  // The circle's radius is between the ellipse's two, so the line is a little thicker at its sides and thinner at its ends, by the same.
+  const TRAIL_SPAN = 0.6 // radians
+  const TRAIL_MAX = 700 // px: past it (a zoom) the sprite is scaled up
+  const TRAIL_PAD = 4 // px round the arc
+  function trailSprite(o, R, col, a) {
+    const top = Math.sin(TRAIL_SPAN) * R + TRAIL_PAD
+    const left = Math.cos(TRAIL_SPAN) * R - TRAIL_PAD
+    const s = sprite(o, 'trail|' + R + '|' + col.join(','), R + TRAIL_PAD - left, top + TRAIL_PAD, (x) => {
+      const N = 9
+      x.translate(-left, top)
+      for (let i = 0; i < N; i++) {
+        const a0 = -TRAIL_SPAN + (TRAIL_SPAN * i) / N
+        const f = (i + 1) / N
+        x.strokeStyle = rgba(col, a * f * f)
+        x.lineWidth = 1.2 + 1.8 * f
+        x.beginPath()
+        x.arc(0, 0, R, a0, a0 + TRAIL_SPAN / N + 0.004)
+        x.stroke()
+      }
+    })
+    return { s, left, top }
+  }
+  // o: { g, make, dpr, cx, cy, rx, ry, ang (the planet's angle on its orbit), col, alpha }
   function trail(o) {
     const g = o.g
-    const N = 9
-    const span = 0.6
-    for (let i = 0; i < N; i++) {
-      const a0 = o.ang - span + (span * i) / N
-      const f = (i + 1) / N
-      g.strokeStyle = rgba(Skies.now.trail.col || o.col, Skies.now.trail.a * f * f * o.alpha)
-      g.lineWidth = 1.2 + 1.8 * f
-      g.beginPath()
-      g.ellipse(o.cx, o.cy, Math.max(0.1, o.rx), Math.max(0.1, o.ry), 0, a0, a0 + span / N + 0.004)
-      g.stroke()
-    }
+    const R = Math.min(TRAIL_MAX, bucket(Math.sqrt(Math.max(1, o.rx * o.ry)), 8))
+    const T = Skies.now.trail
+    const { s, left, top } = trailSprite(o, R, T.col || o.col, T.a)
+    g.save()
+    g.globalAlpha = o.alpha
+    g.translate(o.cx, o.cy)
+    g.scale(o.rx / R, o.ry / R)
+    g.rotate(o.ang)
+    g.drawImage(s, left, -top, s.cw, s.ch)
+    g.restore()
+    g.globalAlpha = 1
   }
 
   // ------------------------------------------------------------ sun corona

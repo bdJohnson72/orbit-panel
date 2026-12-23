@@ -37,7 +37,7 @@ const skyRange = (id: Id, low = false): Rgba[] => (id === 'light' ? [parse(S.SKI
 // Surfaces, as the layers from the top one down; '@sky' is the canvas, '@page' the header, footer and page ground.
 const ON: Record<string, string[]> = {
   sky: ['@sky'], strip: ['strip', '@page'], card: ['bg-2'], railhead: ['rail', '@sky'], railover: ['rail-over', '@sky'], row: ['rail-card', 'rail', '@sky'], stuck: ['rail-stuck', 'rail-card', 'rail', '@sky'],
-  win: ['rail-win', 'rail-card', 'rail', '@sky'], failed: ['rail-failed', 'rail-card', 'rail', '@sky'], tab: ['tab', '@sky'], drawer: ['drawer', '@sky'], dcard: ['dcard', 'drawer', '@sky'], drow: ['drow', 'drawer', '@sky'], dopt: ['dopt', 'dcard', 'drawer', '@sky'],
+  win: ['rail-win', 'rail-card', 'rail', '@sky'], failed: ['rail-failed', 'rail-card', 'rail', '@sky'], starkey: ['star-fire'], drawer: ['drawer', '@sky'], dcard: ['dcard', 'drawer', '@sky'], drow: ['drow', 'drawer', '@sky'], dopt: ['dopt', 'dcard', 'drawer', '@sky'],
   rec: ['dopt-rec', 'dcard', 'drawer', '@sky'], hover: ['dopt-hover', 'dcard', 'drawer', '@sky'], key: ['dopt-key', 'dopt', 'dcard', 'drawer', '@sky'], keyrec: ['dopt-key', 'dopt-rec', 'dcard', 'drawer', '@sky'],
   pop: ['pop', '@sky'], away: ['away', 'rail', '@sky'], fold: ['away-fold', 'rail', '@sky'], ctl: ['bg-3'], cross: ['bad-mark']
 }
@@ -46,23 +46,22 @@ const TEXT: Record<string, string[]> = {
   'fg-1': ['strip', 'card', 'railhead', 'railover', 'row', 'stuck', 'win', 'failed', 'drawer', 'dcard', 'drow', 'dopt', 'pop', 'away', 'fold', 'ctl'],
   empty: ['sky'], 'fg-2': ['strip', 'card', 'railhead', 'railover', 'row', 'stuck', 'failed', 'drawer', 'dcard', 'drow'],
   'fg-3': ['strip', 'card', 'railover', 'row', 'drawer', 'dcard', 'drow', 'pop', 'away'],
-  accent: ['strip', 'card', 'row'], hot: ['strip', 'card', 'row'], done: ['card', 'row', 'win', 'drawer', 'dcard'], amber: ['strip', 'card', 'row', 'stuck', 'tab', 'rec', 'hover', 'pop', 'away', 'fold'], bad: ['strip', 'card', 'row', 'failed', 'away', 'fold'],
-  'bad-mark': ['strip'], 'bot-working': ['card'], 'bad-cross': ['cross'], 'rail-home': ['row'], 'rail-quiet': ['railhead', 'railover', 'row', 'stuck', 'failed', 'card'], 'rail-btn': ['strip'], 'key-badge': ['strip'], 'tab-word': ['tab'], 'drawer-n': ['drawer'], 'drawer-of': ['dcard'],
+  accent: ['strip', 'card', 'row'], hot: ['strip', 'card', 'row'], done: ['card', 'row', 'win', 'drawer', 'dcard'], amber: ['strip', 'card', 'row', 'stuck', 'rec', 'hover', 'pop', 'away', 'fold'], bad: ['strip', 'card', 'row', 'failed', 'away', 'fold'],
+  'bad-mark': ['strip'], 'bot-working': ['card'], 'bad-cross': ['cross'], 'rail-home': ['row'], 'rail-quiet': ['railhead', 'railover', 'row', 'stuck', 'failed', 'card'], 'rail-btn': ['strip'], 'star-ink': ['starkey'], 'drawer-n': ['drawer'], 'drawer-of': ['dcard'],
   'dopt-key-fg': ['key', 'keyrec'], undo: ['dcard'], note: ['dcard', 'drow'], sends: ['dcard'], 'score-fg': ['strip'], 'score-fold': ['fold']
 }
 // every property that draws a state's mark -> where the mark lies
 const MARK: Record<string, string[]> = {
   accent: ['strip', 'row', 'card'], 'hot-mark': ['strip'], 'amber-mark': ['strip', 'row', 'stuck', 'away', 'fold'], 'bad-mark': ['strip', 'away'], done: ['win', 'card'], 'fg-2': ['strip'], 'bead-done': ['row', 'stuck', 'card'], 'bead-todo': ['row', 'stuck', 'card'],
-  'bead-added': ['row', 'card'], 'dcard-dot': ['dcard', 'drow'], 'dcard-bar': ['dcard'], 'dopt-rec-line': ['dcard'], 'tab-line': ['tab']
+  'bead-added': ['row', 'card'], 'dcard-dot': ['dcard', 'drow'], 'dcard-bar': ['dcard'], 'dopt-rec-line': ['dcard']
 }
 // the canvas: role -> [strength, on what], words then marks
 type Sky = { css: Record<string, string>; col: Record<string, number[]>; [k: string]: any }
 const canvasWords = (s: Sky): [string, number[], number, string][] => [
-  ['a planet name', s.col.fg1, s.nameA, '@sky'], ['an idle planet name', s.ink ? s.col.fg2 : s.col.fg1, s.nameA * s.idleName, '@sky'], ["the sun's name", s.col.fg1, s.sunName, '@sky'], ["a docked bot's name", s.ink ? s.col.fg1 : s.col.home, s.homeName, '@sky'],
-  ["a bot label's words", s.col.pillInk, 1, 'pill'], ["a cable's count", s.col.badgeInk, 1, 'badge']
+  ['a planet name', s.col.fg1, s.nameA, '@sky'], ['an idle planet name', s.ink ? s.col.fg2 : s.col.fg1, s.nameA * s.idleName, '@sky'], ["the sun's name", s.col.fg1, s.sunName, '@sky'], ["a working bot's name", s.col.fg1, s.botName, '@sky']
 ]
 const canvasMarks = (s: Sky): [string, number[], number, string][] => [
-  ['a working dot', s.col.cyan, 1, '@sky'], ['a waiting dot and its ring', s.col.hot, 1, '@sky'], ['a finished one', s.ink ? s.col.cyan : s.col.grn, 1, '@sky'], ['a small win star', s.col.grn, 0.9, '@sky'], ['a stuck dot on its badge', s.col.hot, 0.95, 'badge'], ['a stuck dot off it', s.col.hot, 0.95, '@sky'],
+  ['a working dot', s.col.cyan, 1, '@sky'], ['a waiting dot and its ring', s.col.hot, 1, '@sky'], ['a finished one', s.ink ? s.col.cyan : s.col.grn, 1, '@sky'], ['a small win star', s.col.grn, 0.9, '@sky'],
   ["a working bot's ring", s.bot.working, s.bot.ring.a, '@sky'], ["a waiting bot's ring", s.bot.need, s.bot.wait.a, '@sky'], ['the hover ring', s.col.pick, s.pick.a, '@sky'],
   ['a failed disc', s.col.bad, 1, '@sky'], ['its cross', s.col.pill, 1, 'bad'],
   ...(s.ink ? ([['the hollow of a finished one', s.col.pill, 1, 'cyan']] as [string, number[], number, string][]) : [])
@@ -83,18 +82,13 @@ function low(skies: Record<Id, Sky>): string[] {
       if (r < min) out.push(`${id}: ${what} ${r.toFixed(2)} < ${min}`)
     }
     for (const [table, min] of [[TEXT, 4.5], [MARK, 3]] as const) for (const [v, ons] of Object.entries(table)) for (const o of ons) check(`--${v} on ${o}`, parse(s.css[v]), grounds(ON[o]), min)
-    const at = (where: string): Rgba[] => (where === '@sky' ? skyRange(id) : skyRange(id).map((g) => over([...s.col[where], where === 'pill' ? s.pill.a : where === 'badge' ? s.badgeA : 1] as Rgba, g)))
+    const at = (where: string): Rgba[] => (where === '@sky' ? skyRange(id) : skyRange(id).map((g) => over([...s.col[where], 1] as Rgba, g)))
     for (const [list, min] of [[canvasWords(s), 4.5], [canvasMarks(s), 3]] as const) for (const [what, c, a, where] of list) check(what, [...c, a] as Rgba, at(where), min)
-    // the amber ring on a working bot: its casing lies on the bot's own halo (added light at night, paint by day), the ring on the casing
-    for (const g of skyRange(id)) {
-      const [r1, r2] = s.bot.halo as number[] // the ring sits just outside the halo's second stop; the first is brighter still
-      for (const h of [r1, r2]) {
-        const lit = (s.ink ? over([...s.bot.working, h] as Rgba, g) : [...[0, 1, 2].map((i) => Math.min(255, g[i] + s.bot.working[i] * h)), 1]) as Rgba
-        const cased = over([...s.bot.casing] as Rgba, lit)
-        const r = ratio(over([...s.bot.need, s.bot.wait.a] as Rgba, cased), cased)
-        if (r < 3) out.push(`${id}: a working bot's amber ring ${r.toFixed(2)} < 3`)
-      }
-    }
+    // the star in the middle: its count on the fire's middling orange (its real px: test/fire.test.ts, dev/sky-lab.ts star), and the sun's name on its light, at its strongest (the disc's edge). By night the
+    // name has the dark backing orbit.js lays under it, by day the halo of sky round every name; both are left out here but the night's.
+    check('the count on the star', [...s.col.starInk, 1] as Rgba, [[247, 130, 28, 1]], 4.5)
+    const glow = skyRange(id).map((g) => over([...s.wait.old] as Rgba, g))
+    check("the sun's name on the glow", [...s.col.fg1, s.sunName] as Rgba, s.ink ? glow : glow.map((g) => over([3, 5, 12, 0.6], g)), 4.5)
     // dusk lies over the sky and its names alike
     const dusk = parse(s.css['dusk-low'])
     for (const g of skyRange(id, true)) { const r = ratio(over(dusk, over([...s.col.fg1, s.nameA] as Rgba, g)), over(dusk, g)); if (r < 4.5) out.push(`${id}: a planet name under full dusk ${r.toFixed(2)} < 4.5`) }
@@ -112,23 +106,23 @@ test('contrast, both skies, from the values the panel draws with: words at least
   assert.deepEqual(low(S.SKIES), [])
 })
 // Amber says one thing: something waits, or is stuck. No other colour of either sky may read as it (2026-12-22: a bot's home was gold).
-const AMBER = /^(hot|amber|tab|drawer-(line|n|of)|dcard-(bar|dot)|dopt-(rec|hover)|note$|rail-stuck|dusk)/
+const AMBER = /^(hot|amber|drawer-(line|n|of)|dcard-(bar|dot)|dopt-(rec|hover)|note$|rail-stuck|dusk|star-(fire|hot)$)/
 const warm = ([r, g, b]: number[]) => r > g && g - b > 20 && r - b > 40
 const falseAmber = (id: Id, sky: Sky = S.SKIES[id]) => [...Object.entries(sky.css).filter(([, v]) => /^(#|rgb)/.test(v)).map(([k, v]) => [k, parse(v)] as const), ...Object.entries(sky.col)].filter(([k, c]) => !AMBER.test(k) && warm(c as number[])).map(([k]) => k)
-test('amber only where something waits or is stuck: no other colour of either sky reads as it (control: a gold home)', () => {
+test('amber only where something waits or is stuck: no other colour of either sky reads as it (control: a gold line to a bot label)', () => {
   assert.deepEqual([falseAmber('dark'), falseAmber('light')], [[], []])
-  assert.deepEqual(falseAmber('dark', planted('dark', (s) => (s.col.home = [255, 214, 150])).dark), ['home'])
+  assert.deepEqual(falseAmber('dark', planted('dark', (s) => (s.col.lead = [255, 214, 150])).dark), ['lead'])
 })
-test("a bot's home is the pale label colour at low strength, and never the lilac of a worker's cable", () => {
+test("the line to a bot's label is the label's own pale colour, never a worker's lilac", () => {
   const s = S.SKIES.dark
-  assert.deepEqual(s.col.home, s.col.fg1)
-  assert.notDeepEqual(s.col.home, s.col.lilac)
-  assert.ok(s.homeName <= 0.8 && s.home.arc <= 0.5 && s.pill.home <= 0.5)
+  assert.deepEqual(s.col.lead, s.col.fg1)
+  assert.notDeepEqual(s.col.lead, s.col.lilac)
 })
 test('bad controls: one pale word and one pale mark, planted, each go red', () => {
   assert.ok(low(planted('light', (s) => (s.css['fg-3'] = '#8c9bb8'))).some((x) => x.startsWith('light: --fg-3')))
   assert.ok(low(planted('light', (s) => (s.col.hot = [240, 170, 90]))).some((x) => x.startsWith('light: a waiting dot')))
-  for (const id of ['dark', 'light'] as Id[]) assert.ok(low(planted(id, (s) => (s.bot = { ...s.bot, casing: id === 'dark' ? [...s.bot.casing.slice(0, 3), 0] : [120, 110, 110, 1] }))).some((x) => x.startsWith(id + ": a working bot's amber")), id)
+  assert.ok(low(planted('dark', (s) => (s.col.starInk = [255, 255, 255]))).some((x) => x.startsWith('dark: the count on the star')))
+  assert.ok(low(planted('light', (s) => (s.wait = { ...s.wait, old: [60, 40, 20, 0.8] }))).some((x) => x.startsWith("light: the sun's name on the glow")))
   assert.ok(low(planted('dark', (s) => (s.css['fg-2'] = '#5a6478'))).some((x) => x.startsWith('dark: --fg-2')))
 })
 test('the table misses nothing: every property orbit.css colours words with is checked on its surfaces', () => {

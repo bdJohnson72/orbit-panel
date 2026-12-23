@@ -30,7 +30,7 @@ test('shapes of one owner never block each other (a bot and its own badge)', () 
   assert.deepEqual([m.get('badge').x, m.get('badge').clear], [110, true])
 })
 
-test('the edge tab (only: labels) blocks a label and lets a body pass under it', () => {
+test('a shape that is only: labels blocks a label and lets a body pass under it', () => {
   const tab = { b: [0, 100, 26, 228], only: 'labels', owner: 'chrome' }
   const m = L.solve({ panel: PANEL, fixed: [tab], items: [{ id: 'bot', spots: [[20, 150]], parts: disc(10) }, { id: 'lab', label: true, spots: [[20, 190], [80, 190]], parts: box(30, 14) }] })
   assert.deepEqual([m.get('bot').x, m.get('lab').x], [20, 80])
@@ -57,11 +57,6 @@ test('a spot past the edge is tried pulled back inside, so nothing needs a clamp
   assert.deepEqual([m.get('lab').x, m.get('lab').clear], [36, true])
 })
 
-test('reach: what must stay inside may be more than what blocks (a working bot\'s halo)', () => {
-  const m = L.solve({ panel: PANEL, fixed: [], items: [{ id: 'bot', spots: [[30, 150]], parts: disc(10), reach: disc(40) }] })
-  assert.deepEqual([m.get('bot').x, m.get('bot').clear], [40, true])
-})
-
 test('optional: with no spot that fits it is not shown; otherwise it takes the spot that lands least', () => {
   const fixed = [{ b: [0, 0, 400, 300], owner: 'wall' }]
   const opt = L.solve({ panel: PANEL, fixed, items: [{ id: 'a', optional: true, spots: [[100, 100]], parts: box(10, 10) }] })
@@ -77,19 +72,12 @@ test('faults: the same test over a finished layout', () => {
 // ---------------------------------------------------------------- a label's distance (2026-12-21)
 const word = (id: string, w: number, more = {}) => ({ id, spots: [[0, 20], [0, 60]], parts: (x: number, y: number) => [{ b: [x - w / 2, y - 5, x + w / 2, y + 5] }], ...more })
 const bot = [{ c: [0, 0, 10] }]
-test('near and short: a label whose near spot only its short form fits takes the short form there; one that fits near stays whole', () => {
-  const wall = { b: [15, 10, 40, 30] } // beside the near spot: the long form (60 wide) lands on it, the short one (20) does not
-  const it = word('a', 60, { near: { of: bot, px: 20 }, short: { spots: [[0, 20], [0, 60]], parts: word('', 20).parts } })
-  const r = L.solve({ panel: null, fixed: [wall], items: [it] }).get('a')
-  assert.deepEqual([r.y, r.short, r.far], [20, true, false])
-  const free = L.solve({ panel: null, fixed: [], items: [it] }).get('a')
-  assert.deepEqual([free.y, free.short, free.far], [20, false, false])
-})
-test('near and short: with no near spot for either form it is far (the panel draws its line); a label with no short form says so too', () => {
-  const wall = { b: [-40, 10, 40, 30] }
-  const r = L.solve({ panel: null, fixed: [wall], items: [word('a', 60, { near: { of: bot, px: 20 }, short: { spots: [[0, 60]], parts: word('', 20).parts } }), word('b', 20, { spots: [[0, 90]], near: { of: bot, px: 20 } })] })
-  assert.deepEqual([r.get('a').short, r.get('a').far], [true, true])
-  assert.deepEqual([r.get('b').short, r.get('b').far], [false, true])
+test('near: an item within px of what it belongs to is not far; one with no spot there says it is far (the panel draws its line)', () => {
+  const wall = { b: [-40, 10, 40, 30] } // over the near spot
+  const it = word('a', 60, { near: { of: bot, px: 20 } })
+  const at = (fixed: unknown[]) => L.solve({ panel: null, fixed, items: [it] }).get('a')
+  assert.deepEqual([at([]).y, at([]).far], [20, false])
+  assert.deepEqual([at([wall]).y, at([wall]).far], [60, true])
 })
 test('an item that must show and lands on something goes first once, when that leaves fewer such items', () => {
   // a (rank 1) takes the only spot b (rank 2) has; a has another
@@ -119,4 +107,56 @@ test('a spot its gap from a shape, give or take a rounding error or a hair, is c
     const r = L.solve({ panel: null, fixed: [{ c: [at, at, 17.34] }], items: [{ id: 'a', gap: 2, label: true, spots: [[at, at + 17.3 + 2 + 11.5], [at, at + 60]], parts: (x: number, y: number) => [{ b: [x - 50, y - 11.5, x + 50, y + 11.5] }] }] }).get('a')
     assert.ok(r.y < at + 40, String(r.y - at))
   }
+})
+
+// roomy: of the spots that fit, the one with the most room to the neighbours' groups (a planet's name keeps off the next planet's things)
+const name = (id: string, spots: number[][], extra: object = {}) => ({ id, label: true, spots, parts: box(40, 10), roomy: { of: id, px: [20, 10, 5] }, ...extra })
+const spotOf = (m: any, id: string) => [m.get(id).x, m.get(id).y]
+
+test('roomy: a spot that only just fits gives way to a later one with room; with none that has all of it, the one with the most', () => {
+  const fixed = [{ c: [100, 100, 10], owner: 'p', group: 'p' }] // its lower edge is at 110
+  const at = (...ys: number[]) => L.solve({ panel: PANEL, fixed, items: [name('n', ys.map((y) => [100, y]))] })
+  assert.deepEqual(spotOf(at(117, 140), 'n'), [100, 140], '2 px off, then 25')
+  assert.deepEqual(spotOf(at(117, 122, 127), 'n'), [100, 127], '2, 7 and 12 px: the last has the second step')
+  assert.deepEqual(spotOf(at(117, 118), 'n'), [100, 117], 'none has even the least: the first that fits, as without roomy')
+  // bad control: without roomy the first spot that fits is taken
+  assert.deepEqual(spotOf(L.solve({ panel: PANEL, fixed, items: [name('n', [[100, 117], [100, 140]], { roomy: undefined })] }), 'n'), [100, 117])
+})
+
+test('roomy: its own group is no neighbour: a name stays close under its own planet and its agents\' dots, but never on them', () => {
+  const fixed = [{ c: [100, 100, 10], owner: 'p', group: 'n' }, { c: [100, 128, 3], owner: 'dot', group: 'n', only: 'labels' }]
+  assert.deepEqual(spotOf(L.solve({ panel: PANEL, fixed, items: [name('n', [[100, 117], [100, 160]])] }), 'n'), [100, 117])
+  assert.deepEqual(spotOf(L.solve({ panel: PANEL, fixed, items: [name('n', [[100, 126], [100, 160]])] }), 'n'), [100, 160])
+})
+
+test('roomy: one placed early makes way for a later one that would have to squeeze in beside it', () => {
+  // a may be at either spot and takes the first; b has only the one, 5 px under it
+  const items = [name('a', [[100, 100], [100, 40]]), name('b', [[100, 115]], { rank: 1 })]
+  const m = L.solve({ panel: PANEL, fixed: [], items })
+  assert.deepEqual([spotOf(m, 'a'), spotOf(m, 'b')], [[100, 40], [100, 115]])
+})
+
+// was: a label keeps its spot (2026-12-22: names hopped to a better spot and back, almost one a second in the sidebar)
+test('was: an item stays where it was while that has good room, moves for clearly more, and always when it no longer fits', () => {
+  const fixed = [{ c: [100, 100, 10], owner: 'p', group: 'p' }] // its lower edge is at 110; a name at y keeps y - 115 px off it
+  const go = (was: number, extra: object = {}) => spotOf(L.solve({ panel: PANEL, fixed, items: [{ ...name('n', [[100, 160], [100, 117]], { was: [100, was], ...extra }), roomy: { of: 'n', px: [20, 15, 10, 5, 1], good: 1 } }] }), 'n')
+  assert.deepEqual(go(131), [100, 131], '16 px: good enough, though 160 has more')
+  assert.deepEqual(go(127), [100, 160], '12 px: 160 has two steps more')
+  assert.deepEqual(go(112), [100, 160], 'on the planet: it must move')
+  // bad control: with no memory it goes to the best of the moment
+  assert.deepEqual(go(131, { was: undefined }), [100, 160])
+})
+test('was: it slides along the panel\'s edge and does not hop off it', () => {
+  const m = L.solve({ panel: PANEL, fixed: [], items: [name('n', [[200, 200]], { was: [18, 100] })] })
+  assert.deepEqual(spotOf(m, 'n'), [20, 100])
+})
+test('left: it does not go straight back to the spot it left while another fits', () => {
+  const go = (spots: number[][]) => spotOf(L.solve({ panel: PANEL, fixed: [], items: [name('n', spots, { left: [100, 100] })] }), 'n')
+  assert.deepEqual(go([[100, 100], [100, 200]]), [100, 200])
+  assert.deepEqual(go([[100, 100]]), [100, 100], 'the only one that fits')
+})
+test('a new spot is one that stays good: nothing comes to it in the next seconds', () => {
+  const m = (vx: number) => spotOf(L.solve({ panel: PANEL, fixed: [{ c: [250, 100, 10], v: [vx, 0], owner: 'p', group: 'p' }], items: [name('n', [[100, 100], [100, 250]])] }), 'n')
+  assert.deepEqual(m(0), [100, 100])
+  assert.deepEqual(m(-6), [100, 250], 'a planet is on its way to the first')
 })

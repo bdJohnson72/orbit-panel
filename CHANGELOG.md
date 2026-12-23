@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.6.0 "Starfire" (2026-12-23)
+
+A star in the middle that burns with what waits on you, planets on orbits round it, and bots that keep their seats while they work. Orbit asks for no new access, and your settings carry over.
+
+New:
+
+- **A star in the middle shows what waits on you.** Calm and white-hot when nothing waits. A ball of fire with the number on it when something does, the same number as the header and the drawer. Its flames are longer when one of them has waited since before today, until the last old one is answered. Its flames drift slowly, waiting or calm, so movement never means that something waits; **Still sky** stops them. While something waits, hover it for the oldest question, who asks and for how long; click it to open the drawer, and again to close it. Tab and Enter work too, and a screen reader hears the count and the oldest.
+- **With a Center set, the sun does the same.** While something waits it burns with the number on it, and a click opens the drawer instead of its agent's terminal. With nothing waiting it looks and works as before.
+- **Your most used projects are nearest the star.** Every project circles the star on one of a few faint orbits, up to three, or two in the sidebar. The ones where the most work finished in the last 14 days are inside. The order is set once a day and then holds, so a project stays where you found it this morning; one that is new today starts on the outer orbit.
+- **Hover a bot to see where its workers are.** Their planets and their rows in the Out working rail stay lit and the rest dims. The bot's card lists each worker with its project and how it is doing, such as "working 25m" or "no progress 42m", and a planet's card says which bots it is home to.
+
+Changed:
+
+- **Planets no longer bunch up.** They are spread round the whole star, and every orbit takes the same time, so none passes another.
+- **The sidebar's sky is as tall as the panel** when you look from straight above, so the planets have more room. With the view tipped it is flatter, with empty sky above and below.
+- **The moving sky costs less.** About 40% less processor time than the same sky moved by 1.5's code, measured in a test browser (headless Chrome); inside Orca it has not been measured. Slow drift is drawn 15 times a second, not 30, and planets and their trails take less work to draw. Zooming, dimming and shooting stars keep the 30, and a hover shows as quickly as before.
+- **Names keep still.** A planet's name moves round it to find room, and then stays there until something comes near.
+- **Bots stay in their seats.** A working bot no longer flies to a planet, grows and glows. It stays at the edge of the sky with an open ring and its name, and a bot bound to a project sits there too. A closed amber ring still means it waits on you.
+- **Each worker is a diamond**, at its bot and by the planet it works on. Hollow and amber: no progress. Red with a cross: failed. Amber in a ring: it waits on you. A number: more than four there. The cables, count badges and "working 50m" pills are gone; the legend behind the "?" has the new marks.
+- **The amber tab on the left edge is gone.** The star has its count, its click and its place for the keyboard. **D** still opens and closes the drawer. Zoomed into a planet the star can be out of view; the header still has the count.
+- **The outer ring with ticks is gone**, and so is the asteroid belt where the sky is much taller than wide, as in a narrow sidebar. Elsewhere the belt is a thin band.
+- **The sky is centred**, with no room kept on the left for the tab, and planets and labels keep off the star.
+
+Fixed:
+
+- **The hover card no longer lies on what it is about.** It was placed too high, by the height of the header.
+
+Access is unchanged from 1.5.0, and Orbit still asks for no `terminal:send`. New in the plugin's own storage, on this computer only: the day's order of your projects.
+
+For development: `dev/sky-lab.ts star` measures the text on and round the star in real Chrome, `dev/sky-lab.ts fire` how long its pictures take to paint, and `dev/sky-lab.ts drift` the CPU its movement costs. `dev/sky-lab.ts cost` times the layout pass against another copy of the panel.
+
 ## 1.5.0 "Daylight" (2026-12-22)
 
 A light sky, a record of what got done, one number for what waits on you, and a sky where nothing sits on anything else. Orbit asks for no new access, and your settings carry over.

@@ -4,7 +4,7 @@
 // Shots: drawer closed and open at 1110 and 1920 px, a card after a send, a card in its undo window (decide-undo-1110), a round from the keys (decide-round-1110)
 // and its small win (decide-win-1110), the drawer closed again by a click outside it, the Label size
 // small and large with the hover card held on a planet at 1110 and 520 px (headless Chrome will not make a window narrower than about
-// 500 px), the still sky with and without the gear panel open, and stuck workers (the slack cable) at 1920 and 800 px, with the
+// 500 px), the still sky with and without the gear panel open, and stuck workers at 1920 and 800 px, with the
 // scoreboard's stuck list open on hover, and at large label size; the away card open and folded at 1920 and 800 px, and open at large.
 // Everyone on the rim (concept 2): rim-rest and rim-hover at 1920 and 800 px. The layout pass (P2): layout-rest, layout-large at 1920 and
 // 800 px, layout-hover-800 (a card held on a planet) and layout-drawer-1920 (the drawer open), on the overlap test's real sky.
@@ -55,8 +55,8 @@ function snapshot(sent: boolean, settings: Record<string, unknown> = {}) {
   return s
 }
 
-// Stuck workers (the slack cable): Lead's two workers by Hub have shown no progress for 42 and 38 min (its cable goes slack), and Sales
-// operations is docked at home on Sales with one of its three quiet for 31 min (the amber dot on its dock). Rail at 800 px: opened.
+// Stuck workers: Lead's two workers by Hub have shown no progress for 42 and 38 min, and Sales
+// operations is bound to Sales, with one of its three quiet for 31 min. Rail at 800 px: opened.
 function stuckSnapshot(settings: Record<string, unknown> = {}) {
   const s: any = snapshot(false, settings)
   s.decide.items = []
@@ -93,9 +93,9 @@ function todoSnapshot(kind: TodoKind, settings: Record<string, unknown> = {}) {
   sales.astronauts[2].todo = list([it(1, 'Map the form fields', 'now'), it(2, 'Wire the submit', 'todo', { blockedOn: ['Map the form fields'] })])
   return s
 }
-// Everyone on the rim (design concept 2): 13 bots as in the design mock. Sales operations is docked at home on Sales with three
-// workers out, Guide desk docked idle on Guide; the other 11 sit on the rim. Six need you, oldest first 19h, 13h, 7h, 4h, 2h and 48m, each
-// with an item in the drawer; Counter also has a worker out on Notes (parked there, its cable and the ring). Hover: Watch's card.
+// Everyone on the rim (design concept 2): 13 bots as in the design mock. Sales operations is bound to Sales and has three
+// workers out there, Guide desk is idle and bound to Guide. Six need you, oldest first 19h, 13h, 7h, 4h, 2h and 48m, each
+// with an item in the drawer; Counter also has a worker out on Notes. Hover: Watch's card.
 // "Nothing needs you" (Orbit 1.3): the rim sky with every wait answered and the drawer empty
 function calmSnapshot() {
   const s: any = rimSnapshot()

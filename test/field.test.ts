@@ -7,7 +7,7 @@ const { separate, sepOf } = createRequire(import.meta.url)('../panel/field.js') 
   separate: (b: P[], o?: { ky?: number; gap?: number; center?: { x: number; y: number } }) => { dx: number; dy: number }[]
   sepOf: (d: number, D: number, W: number) => number
 }
-type P = { x: number; y: number; r: number }
+type P = { x: number; y: number; r: number; out?: number; sys?: number; core?: boolean; fixed?: boolean }
 
 const TAU = Math.PI * 2
 const GAP = 0.6
@@ -108,4 +108,43 @@ test('reduced motion keeps the clearance: still positions are a clock of zero, a
   const crowded: P[] = [{ x: 80, y: 0, r: 12 }, { x: 82, y: 3, r: 9 }, { x: 78, y: -2, r: 15 }] // a crowd at slot zero
   const c = moved(crowded, 1.25)
   for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) assert.ok(dist(c[i], c[j], 1.25) >= keepOut(crowded[i], crowded[j]) - TOL)
+})
+
+// ---------------------------------------------------------------- the star in the middle (core)
+const star: P = { x: 0, y: 0, r: 19, core: true }
+test('the star: a planet keeps its whole system off it, agents too, and the star never moves (control: the same body without core gives way)', () => {
+  for (const ky of [1, 0.6]) {
+    const [p, s] = moved([{ x: 20, y: 5, r: 8, out: 30 }, star], ky)
+    assert.ok(dist(p, s, ky) >= 30 + 19 - TOL, `${dist(p, s, ky)}`)
+    assert.deepEqual([s.x, s.y], [0, 0])
+  }
+  const [, soft] = moved([{ x: 20, y: 5, r: 8, out: 30 }, { ...star, core: false }])
+  assert.ok(Math.hypot(soft.x, soft.y) > 1)
+})
+test('the star moves nothing that was clear of it: a planet past its system\'s reach and the small easing stays where it is', () => {
+  const [p] = moved([{ x: 49 * 1.11, y: 0, r: 8, out: 30 }, star])
+  assert.deepEqual([p.x, p.y], [49 * 1.11, 0])
+})
+test('two planets near the star clear each other and it; out counts only against the star', () => {
+  const pair: P[] = [{ x: 30, y: 0, r: 8, out: 20 }, { x: 32, y: 4, r: 8, out: 20 }, star]
+  const [a, b, s] = moved(pair)
+  assert.ok(dist(a, b) >= keepOut(pair[0], pair[1]) - TOL)
+  assert.ok(dist(a, s) >= 39 - TOL && dist(b, s) >= 39 - TOL, `${dist(a, s)} ${dist(b, s)}`)
+  const apart = moved([{ x: 100, y: 0, r: 8, out: 40 }, { x: 140, y: 0, r: 8, out: 40 }])
+  assert.deepEqual([apart[0].x, apart[1].x], [100, 140])
+})
+
+test('two planets with systems keep whole systems apart: agents of one never pass over the other (control: discs alone leave them closer)', () => {
+  const pair = (sys?: number): P[] => [{ x: 50, y: 0, r: 13, sys }, { x: 87, y: 2, r: 13, sys }]
+  const d = (ps: P[]) => dist(ps[0], ps[1])
+  assert.ok(d(moved(pair(23))) >= 46 - TOL, `${d(moved(pair(23)))}`)
+  assert.ok(d(moved(pair())) < 45)
+  const far: P[] = [{ x: 0, y: 0, r: 13, sys: 23 }, { x: 60, y: 0, r: 13, sys: 23 }]
+  assert.ok(Math.abs(d(moved(far)) - 60) < 1e-9, 'clear of each other, neither moves')
+  let was = 0
+  for (let x = 0.5; x < 80; x += 0.5) {
+    const now = d(moved([{ x: 0, y: 0, r: 13, sys: 23 }, { x, y: 0, r: 13, sys: 23 }]))
+    assert.ok(now >= was - 1e-9 && (x < 1 || now - was < 0.51), `a jump at ${x}: ${was} to ${now}`)
+    was = now
+  }
 })

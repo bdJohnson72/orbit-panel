@@ -82,15 +82,11 @@
     // the legend's little pictures
     'key-moon': ['rgba(233, 238, 248, 0.6)', '#33425f'],
     'key-speck': ['#eef3ff', '#14213d'],
-    'key-dock': ['rgba(233, 238, 248, 0.6)', '#33425f'],
-    'key-cable': ['rgba(214, 200, 255, 0.85)', '#33425f'],
-    'key-slack': ['rgba(214, 200, 255, 0.5)', '#33425f'],
-    'key-badge': ['#dff7ff', '#14213d'],
-    'key-badge-line': ['rgba(127, 220, 255, 0.9)', '#33425f'],
-    // the decide drawer and its edge tab
-    tab: ['rgba(26, 20, 12, 0.88)', '#ffffff'],
-    'tab-line': ['rgba(255, 184, 92, 0.55)', '#a65200'],
-    'tab-word': ['rgba(255, 184, 92, 0.8)', '#7a3d00'],
+    'key-bot': ['rgba(214, 200, 255, 0.85)', '#33425f'],
+    'star-fire': ['#f7821c', '#f7821c'], // the burning star in the legend: its surface, and its hot middle under the count
+    'star-hot': ['#ffda7a', '#ffda7a'],
+    'star-ink': ['#2a1206', '#2a1206'], // the count on the burning star, in the legend
+    // the decide drawer
     drawer: ['rgba(9, 12, 28, 0.95)', '#f6f9fd'],
     'drawer-line': ['rgba(255, 184, 92, 0.3)', 'rgba(90, 111, 154, 0.3)'],
     'drawer-n': ['rgba(255, 184, 92, 0.85)', '#7a3d00'],
@@ -147,12 +143,9 @@
     fg2: [[152, 164, 189], [51, 66, 95]],
     line: [[150, 180, 255], [90, 111, 154]],
     lilac: [[190, 168, 250], [51, 66, 95]],
-    home: [[233, 238, 248], [51, 66, 95]], // a bot's home: its dock arc, the lane to a second bound project, its name. fg1 at low strength: gold read as amber
-    bezel: [[152, 164, 189], [90, 111, 154]],
-    pill: [[6, 8, 20], [255, 255, 255]], // a bot label's ground, and its words
-    pillInk: [[236, 228, 255], [20, 33, 61]],
-    badge: [[10, 12, 28], [255, 255, 255]], // a cable's count
-    badgeInk: [[223, 247, 255], [20, 33, 61]],
+    lead: [[233, 238, 248], [51, 66, 95]], // the thin line from a bot to a label that had to sit away from it
+    starInk: [[42, 18, 6], [42, 18, 6]], // the count on the burning star: the same fire in both skies
+    pill: [[6, 8, 20], [255, 255, 255]], // the ground of a mark: the rim of a dot or a diamond, the hollow of a finished one, a failed one's cross
     pick: [[127, 220, 255], [20, 33, 61]] // the ring round what is hovered
   }
 
@@ -164,20 +157,16 @@
       ink: false,
       ground: ['#060a17', '#080d1e', '#04060c'], // the sky from top to bottom
       star: { col: [225, 235, 255], n: 1, a: 1, k: 1 }, // colour (null: as given), how many, how strong, how large
+      wait: { calm: [210, 220, 255, 0.4], burn: [255, 140, 50, 0.16], old: [255, 140, 50, 0.4] }, // the star in the middle: its light on the sky at the ball's edge, by its state (fire.js)
       halo: null,
       shade: null,
       look: (l) => l,
       idleDim: 0.55, // an idle planet
       nameA: 0.82, // a planet's name; an idle one's again by idleName
       idleName: 0.905, // 0.75 until Daylight: 3.7 on the brightest nebula, under the 4.5 a word needs
-      ring: { idle: 0.04, busy: 0.085, sub: 0.06, tree: 0.14, treeHot: 0.5 }, // orbit lines and worktree rings
-      bezel: { line: 0.3, big: 0.4, small: 0.2 },
+      ring: { orbit: 0.17, tree: 0.14, treeHot: 0.5 }, // orbit lines and worktree rings
       link: 0.34,
-      cable: { slack: 0.42 },
-      pill: { a: 0.82, line: 0.85, home: 0.45, w: 1.2 }, // home: the rim of a docked bot's label
-      badgeA: 0.92,
-      homeName: 0.76, // a docked bot's name, as an idle planet's
-      home: { arc: 0.5, lane: 0.34, land: 0.55 }, // its dock arc, its lanes and where they land
+      botName: 0.95, // the name of a bot at work, in its seat
       sunName: 0.9,
       lead: 0.75, // the thin line from a bot to a label that had to sit away from it
       pick: { a: 0.8, w: 1 },
@@ -190,8 +179,7 @@
         hullHi: [236, 232, 252], hull: [176, 166, 222], hullLo: [84, 76, 138], seam: [52, 46, 96], cellLo: [26, 28, 78], cell: [52, 50, 136], cellHi: [128, 120, 232], frame: [150, 142, 210],
         working: [214, 196, 255], need: [255, 184, 92],
         idle: 0.6, paused: 0.5, // how strongly a bot at rest is drawn
-        halo: [0.6, 0.22], ripple: 1.9, rippleA: 0.8, ring: { w: 2.6, a: 0.9 }, wait: { w: 1.8, a: 0.85 }, casing: [6, 10, 24, 0.92], // casing: under the amber ring of a bot that works, so it reads on its halo
-       
+        ring: { w: 2.6, a: 0.9 }, wait: { w: 1.8, a: 0.85 }, // the ring of a bot at work, and of one that waits
         shadow: { far: 1, mid: 0.65, wheel: [0.5, 0.85] }, // the far side, against the night's
         light: [[190, 168, 250, 0.35], [190, 168, 250, 0]], // a lit window's fall-off
         astroGlow: 0.22
@@ -201,20 +189,16 @@
       ink: true,
       ground: ['#c8dcf2', '#dfeaf7', '#f0f4fa'],
       star: { col: [255, 255, 255], n: 0.45, a: 1.5, k: 1.15 },
+      wait: { calm: [255, 255, 255, 0.9], burn: [255, 140, 50, 0.13], old: [255, 140, 50, 0.32] },
       halo: [230, 239, 249, 0.9], // the thin edge of sky round a name
       shade: { sky: [207, 223, 242], spot: 0.45, rim: 0.32 }, // a planet: its far side fades to this
       look: (l) => ({ ...l, base: mix(l.base, AIR, 0.16), second: mix(l.second, AIR, 0.16), dark: mix(l.dark, AIR, 0.16) }),
       idleDim: 0.72,
       nameA: 1,
       idleName: 1, // an idle name is a lighter ink (fg2), never a fainter one
-      ring: { idle: 0.13, busy: 0.24, sub: 0.22, tree: 0.34, treeHot: 0.8 },
-      bezel: { line: 0.5, big: 0.5, small: 0.3 },
+      ring: { orbit: 0.3, tree: 0.34, treeHot: 0.8 },
       link: 0.45,
-      cable: { slack: 0.7 },
-      pill: { a: 1, line: 1, home: 1, w: 1.1 },
-      badgeA: 1,
-      homeName: 1,
-      home: { arc: 0.62, lane: 0.42, land: 0.72 },
+      botName: 1,
       sunName: 1,
       lead: 0.9,
       pick: { a: 1, w: 1.6 },
@@ -227,8 +211,7 @@
         hullHi: [255, 255, 255], hull: [195, 205, 226], hullLo: [85, 100, 140], seam: [46, 59, 96], cellLo: [35, 48, 87], cell: [60, 79, 134], cellHi: [124, 144, 196], frame: [70, 86, 128],
         working: [51, 66, 95], need: [166, 82, 0],
         idle: 0.9, paused: 0.6,
-        halo: [0.1, 0.06], ripple: 0.75, rippleA: 0.55, ring: { w: 2.2, a: 1 }, wait: { w: 2.2, a: 1 }, casing: [255, 255, 255, 0.95],
-       
+        ring: { w: 2.2, a: 1 }, wait: { w: 2.2, a: 1 },
         shadow: { far: 0.6, mid: 0.35, wheel: [0.25, 0.45] },
         light: [[255, 255, 255, 0.3], [255, 255, 255, 0]],
         astroGlow: 0.08

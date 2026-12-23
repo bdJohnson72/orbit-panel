@@ -125,5 +125,5 @@ test('what the header no longer says stands at the top of the gear menu, and onl
 test('each legend line is one picture and one run of words, so a word for one sky never lands under the pictures', () => {
   const rows = (/<footer id="legend"[^>]*>([\s\S]*?)<\/footer>/.exec(HTML)?.[1] ?? '').trim().split('\n')
   assert.ok(rows.length >= 8)
-  for (const r of rows) assert.match(r.trim(), /^<span><i class="[^"]+">(<b>2<\/b>)?<\/i><span>.*<\/span><\/span>$/)
+  for (const r of rows) assert.match(r.trim(), /^<span><i class="[^"]+">(<b>\d<\/b>)?<\/i><span>.*<\/span><\/span>$/)
 })

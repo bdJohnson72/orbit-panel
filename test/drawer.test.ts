@@ -1,5 +1,5 @@
-// The decide-now drawer in the real panel (helpers/panel-vm.ts), concept 5 with the change picked 2026-12-18: closed, a slim amber edge
-// tab on the left of the sky (count and "waiting"); D toggles it. Open, the oldest wait is a full card and the rest are one-line rows. A
+// The decide-now drawer in the real panel (helpers/panel-vm.ts), concept 5 with the change picked 2026-12-18: closed, the star in
+// the middle has the count (star.test.ts); D toggles it. Open, the oldest wait is a full card and the rest are one-line rows. A
 // row's button only expands it into a full card: a choice is only ever made from a full card. Each rule has a bad control.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -39,11 +39,9 @@ const click = async (e: any) => {
 const chooses = (p: Panel) => p.posted.filter(([n]) => n === 'orbit.decide.choose')
 const text = (p: Panel) => inDrawer(p).map((e) => e.textContent).filter(Boolean).join(' | ')
 
-test('closed: a slim edge tab with the count and "waiting"; D opens the drawer and D closes it (control: no waits, no tab)', async () => {
+test('closed: the star has the count; D opens the drawer and D closes it (control: no waits, D opens nothing)', async () => {
   const p = await open()
-  const tab = p.run(`$('decide-tab')`)
-  assert.equal(tab.hidden, false)
-  assert.equal(p.run(`$('decide-n')`).textContent, '3')
+  assert.equal(p.run('S.star.n'), 3)
   assert.equal(p.run(`$('decide')`).hidden, true)
   p.key('d')
   assert.equal(p.run(`$('decide')`).hidden, false)
@@ -52,7 +50,7 @@ test('closed: a slim edge tab with the count and "waiting"; D opens the drawer a
   p.key('d', { metaKey: true }) // a shortcut with a modifier is not ours
   assert.equal(p.run(`$('decide')`).hidden, true)
   const none = await open(1920, 1000, undefined, { on: true, items: [], readOnly: false })
-  assert.equal(none.run(`$('decide-tab')`).hidden, true)
+  assert.equal(none.run('S.star.n'), 0)
   none.key('d')
   assert.equal(none.run(`$('decide')`).hidden, true)
 })
@@ -186,7 +184,7 @@ test('gear: no per-bot send boxes and no "send my choice to" section; an old dec
   assert.ok(!t.some((e) => /send my choice to/i.test(e.textContent ?? '')))
 })
 
-// Outside click (2026-12-19): the drawer closes as easily as it opens. A click anywhere in the panel outside the drawer (and its edge tab)
+// Outside click (2026-12-19): the drawer closes as easily as it opens. A click anywhere in the panel outside the drawer
 // only closes it: that click never also reaches the sky, so a stray close does not open a bot's chat or focus a terminal.
 const botAt = (p: Panel) => p.run(`(() => { const b = S.bodies.find((x) => x.kind === 'bot' && !x.hidden); return { x: scrX(b.x), y: scrY(b.y), id: b.bot.id } })()`)
 const acts = (p: Panel) => p.posted.filter(([n]) => n === 'orbit.bot.open' || n === 'orbit.focus')

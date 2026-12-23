@@ -1,15 +1,18 @@
 // The real panel (panel/*.js under node, test/helpers/panel-vm.ts) at the view angles. At 0 degrees every drawn position must equal the
-// recording made before the view angle existed (test/fixtures/orbit-0deg-reference.json, from commit 07e704e); tipped, the hit test must
+// recording (test/fixtures/orbit-0deg-reference.json: first made before the view angle existed, commit 07e704e; made again 2026-12-22, last for names that pick a spot that lasts, before that for the
+// planets' shared orbits, which move every body; `node --experimental-strip-types test/panel-view.test.ts --record` makes it
+// again, only when the sky is meant to change); tipped, the hit test must
 // follow the projected places and pick the body in front.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { loadPanel, type Panel } from './helpers/panel-vm.ts'
 
 const fixture = (f: string) => JSON.parse(readFileSync(new URL('./fixtures/' + f, import.meta.url), 'utf8'))
-const REF = fixture('orbit-0deg-reference.json').cases as Record<string, { bodies: unknown[][]; streamSha256: string; calls: number }>
+type Cases = Record<string, { bodies: unknown[][]; streamSha256: string; calls: number }>
+const { cases: REF } = fixture('orbit-0deg-reference.json') as { cases: Cases }
 const snapWith = (settings: Record<string, unknown>) => {
   const s = fixture('sky-snapshot.json')
   Object.assign(s.settings, settings)
@@ -38,8 +41,13 @@ async function record(settings: Record<string, unknown>) {
   return out
 }
 const sha = (stream: string[]) => createHash('sha256').update(stream.join('\n')).digest('hex')
+if (process.argv.includes('--record')) {
+  const cases = async () => Object.fromEntries(Object.entries(await record({ tilt: 0, scenery: false })).map(([k, v]) => [k, { bodies: v.bodies, streamSha256: sha(v.stream), calls: v.stream.length }]))
+  writeFileSync(new URL('./fixtures/orbit-0deg-reference.json', import.meta.url), JSON.stringify({ ...fixture('orbit-0deg-reference.json'), cases: await cases() }) + '\n')
+  process.exit()
+}
 
-test('0 degrees: every body, every planet name and the sun sit exactly where they did before the view angle (scenery on and off)', async () => {
+test('0 degrees: every body, every planet name and the sun sit exactly where the recording has them (scenery on and off)', async () => {
   for (const settings of [{}, { tilt: 0 }, { tilt: 0, scenery: false }, { scenery: true }, { labelSize: 'default' }]) {
     const got = await record(settings)
     assert.deepEqual(Object.keys(got), Object.keys(REF))
@@ -48,13 +56,16 @@ test('0 degrees: every body, every planet name and the sun sit exactly where the
 })
 
 test('0 degrees with the extra scenery off: the whole drawing (every canvas call and its numbers) is the one recorded before (Label size default too)', async () => {
-  for (const got of [await record({ tilt: 0, scenery: false }), await record({ tilt: 0, scenery: false, labelSize: 'default' })]) for (const k of Object.keys(REF)) {
-    assert.equal(got[k].stream.length, REF[k].calls, k)
-    assert.equal(sha(got[k].stream), REF[k].streamSha256, k)
+  for (const more of [{}, { labelSize: 'default' }]) {
+    const got = await record({ tilt: 0, scenery: false, ...more })
+    for (const k of Object.keys(REF)) {
+      assert.equal(got[k].stream.length, REF[k].calls, k)
+      assert.equal(sha(got[k].stream), REF[k].streamSha256, k)
+    }
   }
 })
 
-test('tipped: orbits are ellipses that narrow by cos(angle); bodies stay round and the same size; places follow the projection', async () => {
+test('tipped: orbits are ellipses that narrow by cos(angle), a worktree ring round a planet stays near round; bodies stay round and the same size; places follow the projection', async () => {
   const flat = await loadPanel({ w: 360, h: 640 })
   await flat.snap(snapWith({}))
   flat.frame(40)
@@ -68,11 +79,15 @@ test('tipped: orbits are ellipses that narrow by cos(angle); bodies stay round a
     assert.deepEqual(JSON.parse(JSON.stringify(p.run(`S.bodies.map(b => rpx(b.size))`))), JSON.parse(JSON.stringify(rFlat)), 'sizes do not change')
     const ky = p.run('S.sy / S.sx')
     const ells = p.log.filter((x) => x[0] === 'ellipse')
-    assert.ok(ells.length > 5)
-    for (const e of ells) {
-      const [rx, ry] = [e[3] as number, e[4] as number]
-      if (rx > 1) assert.ok(Math.abs(ry / rx - ky * c) < 1e-4, `${deg}: ${rx} x ${ry}`)
-    }
+    // an orbit has a width and a height of its own (panel/orbits.js), and the angle narrows its height; a worktree ring is as wide as it is
+    // tall while the sky it lies in is at least that tall, and never flatter than the sky or 0.85 of its width, whichever is more
+    const rings = JSON.parse(p.run('JSON.stringify(S.rings.map((r) => ({ id: r.id, kind: r.kind, rx: r.r * sxOf(), ry: r.kind === "ring" ? null : r.ry * S.sy / S.sx * sxOf() })))')) as { id: string; kind: string; rx: number; ry: number | null }[]
+    assert.ok(rings.some((r) => r.kind === 'ring') && rings.some((r) => r.kind === 'orbit' && Math.abs(r.ry! / r.rx - ky) > 0.05))
+    const want = rings.map((r) => ({ ...r, ry: r.kind === 'ring' ? r.rx * Math.min(1, Math.max(0.85, ky * c)) : r.ry! * c }))
+    assert.ok(ells.length >= want.length && want.length > 1, `${ells.length} ellipses for ${want.length} orbits and rings`)
+    const is = (e: unknown[], r: { rx: number; ry: number }) => Math.abs((e[3] as number) - r.rx) < 1e-3 && Math.abs((e[4] as number) - r.ry) < 1e-3
+    for (const r of want) assert.ok(ells.some((e) => is(e, r)), `${deg}: ${r.id} is not drawn ${r.rx} x ${r.ry}`)
+    for (const e of ells) if ((e[3] as number) > 1) assert.ok(want.some((r) => is(e, r)), `${deg}: ${e[3]} x ${e[4]} is no orbit or ring`)
     // a body's screen height from the middle is cos(angle) x its flat one
     const ys = p.run(`S.bodies.filter(b => b.kind === 'sun').map(b => [scrY(b.y + 50) - scrY(b.y), 50 * syOf()])`)[0]
     assert.ok(Math.abs(ys[0] - ys[1] * c) < 1e-6)

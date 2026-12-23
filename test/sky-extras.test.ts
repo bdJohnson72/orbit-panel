@@ -94,6 +94,8 @@ test('a star moves no label: names and pills lie where they lie without it', asy
   const a = await starred(800, 900, 'dark')
   const b = await starred(800, 900, 'dark')
   b.run('S.stars = []')
-  for (const p of [a, b]) at(p, 90)
-  assert.equal(a.run('JSON.stringify([[...S.lay.names], [...S.lay.labs]])'), b.run('JSON.stringify([[...S.lay.names], [...S.lay.labs]])'))
+  for (const t of [30, 60, 90, 120, 150]) {
+    for (const p of [a, b]) at(p, t)
+    assert.equal(a.run('JSON.stringify([[...S.lay.names], [...S.lay.labs]])'), b.run('JSON.stringify([[...S.lay.names], [...S.lay.labs]])'), `clock ${t}`)
+  }
 })

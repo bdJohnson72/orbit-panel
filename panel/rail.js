@@ -1,18 +1,16 @@
 // Concept 3, "System plus an Out-working rail" (picked 2026-12-18). Pure: no DOM, no canvas, so test/rail.test.ts runs it
 // under node. orbit.js loads it as a classic script (window.OrbitRail); node gets module.exports.
 //
-// A worker a bot started (the snapshot's bots[].astronauts, src/bots.ts astronautsOf) is no longer drawn in the sky. The sky shows one
-// cable from each busy bot to the planet it parks by, with a count; the rail lists every worker by name, one card per project, and a
-// click on a row focuses that worker's terminal. Agents (a person's own sessions) stay dots on the planet, on the side away from the cable.
+// A worker a bot started (the snapshot's bots[].astronauts, src/bots.ts astronautsOf) is a diamond in the sky, at its
+// bot and by its planet (bots.js); the rail lists every worker by name, one card per project, and a click on a row
+// focuses that worker's terminal. Agents (a person's own sessions) stay dots on the planet, on the side away from the diamonds.
 ;(function (root) {
   'use strict'
 
   const live = (a) => a && a.state !== 'done'
   const list = (b) => (b && Array.isArray(b.astronauts) ? b.astronauts : [])
-  // The planets a bot is bound to (Orbit 1.2: snapshot bots[].projects, each with the body it is drawn as, or null): its home.
-  const homes = (b) => new Set((b && Array.isArray(b.projects) ? b.projects : []).map((p) => p && p.planet).filter(Boolean))
 
-  // ------------------------------------------------------------ stuck workers (the slack cable, 2026-12-19)
+  // ------------------------------------------------------------ stuck workers (2026-12-19)
   // quietOf(worker, now, afterMs): how long a working worker has gone with no progress (its progressAt, src/bots.ts: the newest write to its
   // session transcript, status change or start; an older snapshot with none: its start), when that is afterMs or more; else null.
   // A worker that needs the person (need: OrbitScore.needsOf's index of snapshot.needs) waits on them, not on itself, and done is done:
@@ -24,7 +22,7 @@
     const q = now - at
     return q >= afterMs ? q : null
   }
-  // Every stuck worker with its bot (docked or not), longest quiet first: the scoreboard's "N stuck", its hover and the dock's amber dot.
+  // Every stuck worker with its bot, longest quiet first: the scoreboard's "N stuck" and its hover.
   function stuckBots(bots, now, afterMs, need) {
     const out = []
     for (const b of Array.isArray(bots) ? bots : []) {
@@ -37,12 +35,11 @@
   }
 
   // cards(bots, nameOf): one card per drawn project with workers out, in the order a project first shows up among the bots (they come
-  // sorted by name). nameOf(planet body id) is the project's drawn name, or null when it is not drawn: those workers have no card (they
-  // stay moons round their bot, bots.js moonSubs). In a card: live workers first, then the ones that just ended, each in its bot's order.
+  // sorted by name). nameOf(planet body id) is the project's drawn name, or null when it is not drawn: those workers have no card. In a card: live workers first, then the ones that just ended, each in its bot's order.
   // since: the earliest live worker's start (null when none is live).
   // now, afterMs (optional): a stuck worker (quietOf) carries quiet and moves to the top of its card.
   // A worker in a worktree the sky does not draw (bots[].offSky, src/bots.ts offSkyOf: its project hidden in Orca's sidebar or unchecked
-  // here) has no planet, so no cable; it still gets a row, in a card named for its project, keyed 'off:<project>' and marked offSky.
+  // here) has no planet, so no diamond; it still gets a row, in a card named for its project, keyed 'off:<project>' and marked offSky.
   const offList = (b) => (b && Array.isArray(b.offSky) ? b.offSky : [])
   // need (optional, OrbitScore.needsOf): each row carries need, true when snapshot.needs says the worker waits on the person.
   function cards(bots, nameOf, now, afterMs, need) {
@@ -53,10 +50,9 @@
         const key = off ? 'off:' + (a.project || 'other') : a.planet
         const name = off ? a.project || 'other work' : nameOf(a.planet)
         if (name == null) continue
-        if (!by.has(key)) by.set(key, { planet: key, name, bots: [], home: [], workers: [], since: null, ...(off ? { offSky: true } : {}) })
+        if (!by.has(key)) by.set(key, { planet: key, name, bots: [], workers: [], since: null, ...(off ? { offSky: true } : {}) })
         const c = by.get(key)
         if (!c.bots.includes(b.name)) c.bots.push(b.name)
-        if (!off && homes(b).has(a.planet) && !c.home.includes(b.name)) c.home.push(b.name) // the card says "home of" for these, "from" for the rest
         const q = quietOf(a, now, afterMs, need)
         c.workers.push({ id: a.id, label: a.label, state: a.state, ...(need ? { need: need.worker(a) } : {}), since: a.since, terminalId: a.terminalId || null, workspaceId: a.workspaceId || null, bot: b.name, botId: b.id, todo: a.todo || null, ...(a.outcome === 'failed' ? { failed: true } : {}), ...(q === null ? {} : { quiet: q }) })
       }
@@ -73,34 +69,6 @@
   // The live workers in the cards (the header's "N workers out").
   function workersOut(cs) {
     return cs.reduce((n, c) => n + c.workers.filter(live).length, 0)
-  }
-
-  // cables(bots, drawn): one per bot with live workers on drawn planets, to the planet with most of them (a tie: the first listed, as
-  // bots.js parkPlanet), n = all its live workers on drawn planets (the legend: "workers out from that bot"). Since Orbit 1.2 a cable means
-  // work away from home: workers on a bot's bound projects are left out (it is docked there; its halo and pill say it is busy).
-  // stuck: how many of those n are stuck (quietOf, with now and afterMs): the sky slackens the cable when all are, and puts an amber dot on
-  // its badge when any is.
-  function cables(bots, drawn, now, afterMs) {
-    const out = []
-    for (const b of Array.isArray(bots) ? bots : []) {
-      const n = new Map()
-      const home = homes(b)
-      let stuck = 0
-      for (const a of list(b)) {
-        if (live(a) && drawn(a.planet) && !home.has(a.planet)) {
-          n.set(a.planet, (n.get(a.planet) || 0) + 1)
-          if (quietOf(a, now, afterMs) !== null) stuck++
-        }
-      }
-      let best = null
-      let total = 0
-      for (const [k, v] of n) {
-        total += v
-        if (best === null || v > n.get(best)) best = k
-      }
-      if (best !== null) out.push({ bot: b.id, planet: best, n: total, stuck })
-    }
-    return out
   }
 
   // ------------------------------------------------------------ to-do beads (design cards concept 2, 2026-12-19; src/todos.ts)
@@ -172,14 +140,15 @@
   }
 
   // ------------------------------------------------------------ how the sky fits the panel
-  // VIEW: the logical width of the sky at zoom 1 (orbit.js). A sidebar keeps the fit it always had: an ellipse no wider than tall (KY_MAX
-  // at most), fitted to the short side, centred, with the rail behind a toggle. A landscape panel (RAIL_MIN px or wider, or wider than
+  // VIEW: the logical width of the sky at zoom 1 (orbit.js). A sidebar's sky is as tall as the panel (TALL_MAX times its width
+  // at most; the view angle flattens it), centred, with the rail behind a toggle. A landscape panel (RAIL_MIN px or wider, or wider than
   // tall, and short for its width: h/w x 0.84 < 1; a big monitor) fills its system box edge to edge instead: the orbits stretch to the box's aspect as the plane is seen at the view angle
   // (flat = OrbitTilt.project(0, 1, tilt).y), so a tipped plane still fills the height. From RAIL_MIN px wide, with the bot ring on, the
   // rail docks on the right (RAIL_SHARE of the width, RAIL_LO to RAIL_HI px) and the system takes the rest.
   const VIEW = 336
   const KY_MAX = 1.35
   const KY_MIN = 0.5
+  const TALL_MAX = 2.6 // a sidebar's sky is as tall as the panel up to here
   const RAIL_MIN = 960
   const RAIL_SHARE = 0.29
   const RAIL_LO = 340
@@ -193,7 +162,7 @@
     const tall = (h / sw) * 0.84
     const landscape = w >= RAIL_MIN || w > h // a big panel, or one wider than tall; a near-square sidebar (832 x 954) is neither
     if (tall >= 1 || !landscape) {
-      const ky = Math.min(KY_MAX, Math.max(1, tall))
+      const ky = Math.min(TALL_MAX, Math.max(1, h / sw))
       const sx = Math.min(sw / VIEW, h / (VIEW * ky))
       return { docked, railW, cx, sx, sy: sx * ky }
     }
@@ -203,7 +172,7 @@
     return { docked, railW, cx, sx, sy: sx * ky }
   }
 
-  const api = { cards, workersOut, cables, layout, fit, quietOf, stuckBots, todoView, winStars, WIN_MS, RAIL_MIN }
+  const api = { cards, workersOut, layout, fit, quietOf, stuckBots, todoView, winStars, WIN_MS, RAIL_MIN }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitRail = api
 })(typeof window !== 'undefined' ? window : globalThis)
