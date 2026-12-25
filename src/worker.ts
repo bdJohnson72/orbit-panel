@@ -1002,9 +1002,21 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     return { away } as never
   })
 
+  // One build at a time and at most one waiting: a build reads everything that changed up to its start, so whoever asks while one waits is
+  // answered by that one. With no such limit, builds slower than the events came queued without end, and an opened panel waited for them all.
+  let queued: { full: boolean; run: Promise<OrbitSnapshot> } | null = null
   function snapshot(full: boolean): Promise<OrbitSnapshot> {
-    // One build at a time; a caller during a build waits for it, then asks again if it needs more.
-    const run = (building ?? Promise.resolve(null as unknown as OrbitSnapshot)).catch(() => null).then(() => build(full))
+    if (queued) {
+      queued.full ||= full
+      return queued.run
+    }
+    const job = { full, run: null as unknown as Promise<OrbitSnapshot> }
+    const run = (building ?? Promise.resolve(null as unknown as OrbitSnapshot)).catch(() => null).then(() => {
+      queued = null
+      return build(job.full)
+    })
+    job.run = run
+    queued = job
     building = run
     const clear = (): void => {
       if (building === run) building = null
@@ -1013,13 +1025,17 @@ export default function activate(orca: OrcaWorkerApi, deps?: WorkerDeps): void {
     return run
   }
 
+  let posting: Promise<OrbitSnapshot> | null = null // the build the last scheduled post waits for
   function schedule(): void {
     if (timer) return
     timer = setTimeout(() => {
       timer = null
-      snapshot(false)
+      const run = snapshot(false)
+      if (run === posting) return // that build still waits to start, and is posted once
+      posting = run
+      run
         .then(async (s) => {
-                orca.panels.post('orbit.snapshot', withDecide(s) as never)
+          orca.panels.post('orbit.snapshot', withDecide(s) as never)
           orca.log(`posted snapshot after event (${s.needs.length} need you)`)
         })
         .catch((e) => orca.log(`snapshot failed: ${String(e)}`))

@@ -415,7 +415,7 @@ function buildBackdrop() {
     x.fillRect(0, 0, W + 160, H + 160)
     if (SKY.ink) return OrbitScenery.daySky(x, W + 160, H + 160, rng, S.scenery) // the nebulae become high cloud
     const r = rng(21)
-    x.filter = 'blur(' + Math.round(26 * Math.max(0.6, W / 500)) + 'px)'
+    const haze = Math.round(26 * Math.max(0.6, W / 500))
     x.globalCompositeOperation = 'screen'
     const pal = [[185, 154, 255], [127, 220, 255], [90, 110, 230], [255, 162, 87], [70, 160, 200]]
     for (let i = 0; i < 46; i++) {
@@ -423,11 +423,8 @@ function buildBackdrop() {
       const px = r() * (W + 160)
       const py = r() * (H + 160)
       x.fillStyle = rgba(c, 0.035 + r() * 0.045)
-      x.beginPath()
-      x.ellipse(px, py, (50 + r() * 120) * (W / 500), (14 + r() * 36) * (W / 500), -0.5 + r() * 0.5, 0, TAU)
-      x.fill()
+      OrbitScenery.blurredEllipse(x, haze, px, py, (50 + r() * 120) * (W / 500), (14 + r() * 36) * (W / 500), -0.5 + r() * 0.5)
     }
-    x.filter = 'none'
     x.globalCompositeOperation = 'source-over'
     for (let i = 0; i < 9000 * area; i++) {
       x.fillStyle = 'rgba(255,255,255,' + r() * 0.035 + ')'
@@ -3759,9 +3756,9 @@ function applyHold() {
   showCard(b, false)
 }
 
-async function resync() {
+async function resync(full = true) {
   try {
-    apply(await orca.plugin.request('orbit.snapshot', { full: true }))
+    apply(await orca.plugin.request('orbit.snapshot', { full }))
   } catch (e) {
     S.down = "can't reach Orca: " + (e.code || e.message)
     fitHeader()
@@ -3790,9 +3787,10 @@ async function resync() {
     S.motion = (await orca.plugin.request('orbit.motion.get', {})).motion
   } catch (e) {}
   setReduced()
-  await resync()
+  await resync(false) // what the worker has already, so the sky is there at once; every workspace is read again right after
   try {
     holdHover((await orca.plugin.request('orbit.hover.get', {})).hold)
   } catch (e) {}
+  await resync()
   setInterval(resync, RESYNC_MS) // slow full resync through the API, in case an event was missed
 })()
