@@ -55,6 +55,50 @@
     return c
   }
 
+  // A canvas blur on a shape makes the browser blur a layer as large as the clip, by default the whole sprite. The backdrop has about 540
+  // blurred shapes, so an open or a resize held the graphics process, which all of Orca's window shares, for seconds. So each is drawn
+  // with a clip just round it: its box plus the blur's whole reach (3 sigma), so nothing is cut off and the picture stays the same but for
+  // the blur's own rounding (a step or two of 255 in the faint haze).
+  // box: [x0, y0, x1, y1] in the units of the drawing; px: the blur in canvas pixels (a filter's px ignore the transform).
+  function blurred(x, box, px, draw) {
+    x.save()
+    const m = x.getTransform && x.getTransform()
+    if (m) {
+      const [x0, y0, x1, y1] = box
+      const at = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([u, v]) => [m.a * u + m.c * v + m.e, m.b * u + m.d * v + m.f])
+      const pad = 3 * px + 2
+      const l = Math.floor(Math.min(...at.map((p) => p[0])) - pad)
+      const t = Math.floor(Math.min(...at.map((p) => p[1])) - pad)
+      x.setTransform(1, 0, 0, 1, 0, 0)
+      x.beginPath()
+      x.rect(l, t, Math.ceil(Math.max(...at.map((p) => p[0])) + pad) - l, Math.ceil(Math.max(...at.map((p) => p[1])) + pad) - t)
+      x.clip()
+      x.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
+    }
+    x.filter = 'blur(' + px + 'px)'
+    x.beginPath()
+    draw()
+    x.restore()
+  }
+  /** A blurred, filled ellipse, as x.ellipse takes it. */
+  function blurredEllipse(x, px, cx, cy, rx, ry, turn) {
+    const hw = Math.hypot(rx * Math.cos(turn), ry * Math.sin(turn))
+    const hh = Math.hypot(rx * Math.sin(turn), ry * Math.cos(turn))
+    blurred(x, [cx - hw, cy - hh, cx + hw, cy + hh], px, () => {
+      x.ellipse(cx, cy, rx, ry, turn, 0, TAU)
+      x.fill()
+    })
+  }
+  /** A blurred stroke along one quadratic curve (x.lineWidth and x.lineCap as they are); the curve stays inside its three points. */
+  function blurredCurve(x, px, ax, ay, qx, qy, bx, by) {
+    const o = x.lineWidth / 2 + 1
+    blurred(x, [Math.min(ax, qx, bx) - o, Math.min(ay, qy, by) - o, Math.max(ax, qx, bx) + o, Math.max(ay, qy, by) + o], px, () => {
+      x.moveTo(ax, ay)
+      x.quadraticCurveTo(qx, qy, bx, by)
+      x.stroke()
+    })
+  }
+
   // ------------------------------------------------------------ deep sky (baked into the backdrop sprite, w x h, at scale s)
 
   function deepSky(x, w, h, rng) {
@@ -68,7 +112,6 @@
       [0.34, 0.1, [150, 120, 240], [50, 80, 190]]
     ]
     x.globalCompositeOperation = 'screen'
-    x.filter = 'blur(' + Math.round(20 * s) + 'px)'
     for (const [fx, fy, c1, c2] of clouds) {
       const cx = fx * w
       const cy = fy * h
@@ -76,13 +119,10 @@
         const a = r() * TAU
         const d = r() * 70 * s
         x.fillStyle = rgba(i % 3 === 0 ? c2 : c1, 0.05 + r() * 0.05)
-        x.beginPath()
-        x.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.6, (30 + r() * 60) * s, (14 + r() * 30) * s, r() * TAU, 0, TAU)
-        x.fill()
+        blurredEllipse(x, Math.round(20 * s), cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.6, (30 + r() * 60) * s, (14 + r() * 30) * s, r() * TAU)
       }
     }
     // a few thin wisps through each cloud, so it has strands and not only blobs
-    x.filter = 'blur(' + Math.round(5 * s) + 'px)'
     x.lineCap = 'round'
     for (const [fx, fy, c1] of clouds) {
       for (let i = 0; i < 4; i++) {
@@ -92,20 +132,14 @@
         const a = -0.6 + r() * 1.2
         x.strokeStyle = rgba(mix(c1, [235, 235, 255], 0.3), 0.06 + r() * 0.05)
         x.lineWidth = (3 + r() * 5) * s
-        x.beginPath()
-        x.moveTo(ax, ay)
-        x.quadraticCurveTo(ax + Math.cos(a) * l * 0.5 + (r() - 0.5) * 40 * s, ay + Math.sin(a) * l * 0.5 + (r() - 0.5) * 40 * s, ax + Math.cos(a) * l, ay + Math.sin(a) * l)
-        x.stroke()
+        blurredCurve(x, Math.round(5 * s), ax, ay, ax + Math.cos(a) * l * 0.5 + (r() - 0.5) * 40 * s, ay + Math.sin(a) * l * 0.5 + (r() - 0.5) * 40 * s, ax + Math.cos(a) * l, ay + Math.sin(a) * l)
       }
     }
     x.globalCompositeOperation = 'source-over'
-    x.filter = 'blur(' + Math.round(9 * s) + 'px)'
     for (const [fx, fy] of clouds) {
       for (let i = 0; i < 3; i++) {
         x.fillStyle = 'rgba(3,5,14,' + (0.22 + r() * 0.12) + ')'
-        x.beginPath()
-        x.ellipse(fx * w + (r() - 0.5) * 90 * s, fy * h + (r() - 0.5) * 50 * s, (40 + r() * 40) * s, (5 + r() * 6) * s, -0.4 + r() * 0.8, 0, TAU)
-        x.fill()
+        blurredEllipse(x, Math.round(9 * s), fx * w + (r() - 0.5) * 90 * s, fy * h + (r() - 0.5) * 50 * s, (40 + r() * 40) * s, (5 + r() * 6) * s, -0.4 + r() * 0.8)
       }
     }
     // a distant galaxy: a warm core and two arms of faint dots on a log spiral, seen at a slant, smeared
@@ -114,14 +148,14 @@
     x.translate(gx, gy)
     x.rotate(-0.45)
     x.scale(1, 0.36)
-    x.filter = 'blur(' + Math.max(1, Math.round(1.6 * s)) + 'px)'
+    const smear = Math.max(1, Math.round(1.6 * s))
     x.globalCompositeOperation = 'screen'
     const core = x.createRadialGradient(0, 0, 0, 0, 0, 26 * s)
     core.addColorStop(0, 'rgba(255,246,236,0.55)')
     core.addColorStop(0.25, 'rgba(220,214,255,0.22)')
     core.addColorStop(1, 'rgba(160,150,255,0)')
     x.fillStyle = core
-    x.fillRect(-26 * s, -26 * s, 52 * s, 52 * s)
+    blurred(x, [-26 * s, -26 * s, 26 * s, 26 * s], smear, () => x.fillRect(-26 * s, -26 * s, 52 * s, 52 * s))
     for (let arm = 0; arm < 2; arm++) {
       for (let i = 0; i < 220; i++) {
         const f = i / 220
@@ -129,9 +163,13 @@
         const rad = (4 + 46 * f) * s
         const j = (r() - 0.5) * 7 * s * (0.4 + f)
         x.fillStyle = rgba(r() < 0.3 ? CYAN : mix(LILAC, STAR, 0.5), (0.06 + r() * 0.09) * (1.1 - f * 0.6))
-        x.beginPath()
-        x.arc(Math.cos(th) * rad + j, Math.sin(th) * rad + j, (0.7 + r() * 1.2) * s, 0, TAU)
-        x.fill()
+        const dot = (0.7 + r() * 1.2) * s
+        const u = Math.cos(th) * rad + j
+        const v = Math.sin(th) * rad + j
+        blurred(x, [u - dot, v - dot, u + dot, v + dot], smear, () => {
+          x.arc(u, v, dot, 0, TAU)
+          x.fill()
+        })
       }
     }
     x.restore()
@@ -145,24 +183,17 @@
     const s = Math.max(0.7, w / 900)
     x.save()
     for (const [fx, fy, k] of [[0.16, 0.8, 1], [0.85, 0.56, 1.1], [0.32, 0.1, 1.2], [0.6, 0.3, 0.6]]) {
-      x.filter = 'blur(' + Math.round(16 * s) + 'px)'
       for (let i = 0; i < 16; i++) {
         x.fillStyle = rgba([255, 255, 255], 0.16 + r() * 0.16)
-        x.beginPath()
-        x.ellipse(fx * w + (r() - 0.5) * 330 * s * k, fy * h + (r() - 0.5) * 70 * s, (50 + r() * 100) * s * k, (7 + r() * 15) * s, -0.12, 0, TAU)
-        x.fill()
+        blurredEllipse(x, Math.round(16 * s), fx * w + (r() - 0.5) * 330 * s * k, fy * h + (r() - 0.5) * 70 * s, (50 + r() * 100) * s * k, (7 + r() * 15) * s, -0.12)
       }
       if (!rich) continue
-      x.filter = 'blur(' + Math.round(4 * s) + 'px)'
       for (let i = 0; i < 7; i++) {
         x.strokeStyle = rgba([255, 255, 255], 0.25 + r() * 0.2)
         x.lineWidth = (1.5 + r() * 3) * s
         const ax = fx * w + (r() - 0.5) * 300 * s
         const ay = fy * h + (r() - 0.5) * 80 * s
-        x.beginPath()
-        x.moveTo(ax, ay)
-        x.quadraticCurveTo(ax + 80 * s, ay - 20 * s, ax + 190 * s, ay - 14 * s)
-        x.stroke()
+        blurredCurve(x, Math.round(4 * s), ax, ay, ax + 80 * s, ay - 20 * s, ax + 190 * s, ay - 14 * s)
       }
     }
     x.restore()
@@ -516,7 +547,7 @@
     g.globalAlpha = 1
   }
 
-  const api = { bucket, deepSky, daySky, twinkleStars, twinkle, meteorAt, meteor, beltOf, belt, trail, corona, air, ring, clearCache, BELT_PERIOD, CORONA_PERIOD, METEOR_EVERY, METEOR_S }
+  const api = { bucket, blurredEllipse, deepSky, daySky, twinkleStars, twinkle, meteorAt, meteor, beltOf, belt, trail, corona, air, ring, clearCache, BELT_PERIOD, CORONA_PERIOD, METEOR_EVERY, METEOR_S }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.OrbitScenery = api
 })(typeof window !== 'undefined' ? window : globalThis)
