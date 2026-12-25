@@ -152,3 +152,28 @@ test('a new size is drawn before it is shown: in the observer, not in a later an
   p.run('__observed.forEach((f) => f())')
   assert.equal(p.run('__n.draw'), 5, 'the same size again draws nothing')
 })
+
+test('a drag of the edge paints the backdrop once, at rest, and ends in the picture a panel opened at that size draws', async () => {
+  const p = await dragged(575)
+  for (let i = 1; i <= 20; i++) {
+    p.run(sizeTo(575 + i * 9))
+    await p.advance(16)
+  }
+  await p.advance(300)
+  assert.equal(p.run('__n.back'), 0, 'no backdrop while the size changes, nor when the hand rests a moment')
+  await p.advance(700)
+  assert.equal(p.run('__n.back'), 1)
+  assert.deepEqual(JSON.parse(p.run('JSON.stringify([back.w, back.h, back.bg.cw, back.bg.ch])')), [755, 900, 915, 1060])
+  assert.equal(picture(p), picture(await dragged(755)))
+})
+
+test('a sky changed during a drag is painted at once, and the drag owes no other', async () => {
+  const p = await dragged(575)
+  p.run(sizeTo(600))
+  p.run('setScenery(false)')
+  assert.equal(p.run('__n.back'), 1)
+  await p.advance(700)
+  assert.equal(p.run('__n.back'), 1)
+  p.run(`devicePixelRatio = 2; ${sizeTo(640)}`)
+  assert.equal(p.run('__n.back'), 2, 'another pixel ratio is not stretched')
+})

@@ -5,6 +5,7 @@
 Fixed:
 
 - **The sky no longer flickers while you drag the panel's edge.** Each new width cleared the picture and drew it again a frame or more later, so most of the frames you saw had an empty sky. Now a new width is drawn in the same frame.
+- **Dragging the panel's edge no longer sticks.** Orbit painted its whole background again for every width on the way, in the graphics process Orca's whole window shares, so the window waited for it. While you drag, the background now stretches with the panel, and Orbit paints it once, 0.6 s after the edge comes to rest. At rest the sky looks the same as before.
 
 Access is unchanged from 1.6.2.
 

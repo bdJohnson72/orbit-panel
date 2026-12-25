@@ -168,6 +168,7 @@ function makeCanvas(w, h) {
   c.height = h
   return c
 }
+const GLOW_PX = 48e6 // pixels the glow sprites may hold together: more than twice what a wide panel's sun needs at rest
 function glow(r, col, peak) {
   const key = r + '|' + col.join(',') + '|' + peak
   let s = caches.glow.get(key)
@@ -183,6 +184,14 @@ function glow(r, col, peak) {
   })
   s.r = r
   caches.glow.set(key, s)
+  // a drag of the panel's edge makes one for each size on its way: the oldest go
+  let px = 0
+  for (const c of caches.glow.values()) px += c.width * c.height
+  for (const [k, c] of caches.glow) {
+    if (px <= GLOW_PX || c === s) break
+    px -= c.width * c.height
+    caches.glow.delete(k)
+  }
   return s
 }
 function putGlow(s, x, y, scale, alpha) {
@@ -386,7 +395,8 @@ function drawPlanetBall(b, r, x, y, sunAng, spin, alpha) {
 
 // ---------------------------------------------------------------- backdrop: nebula and three star layers
 
-let back = null
+let back = null // the backdrop's three layers, with the size (w, h) they were painted for
+let backTimer = 0 // a backdrop owed to a panel whose size is still changing (settle)
 function starLayer(n, szMin, szMax, aMin, aMax, pad, seed, tint) {
   const r = rng(seed)
   return sprite(S.w + 2 * pad, S.h + 2 * pad, (x) => {
@@ -403,6 +413,8 @@ function starLayer(n, szMin, szMax, aMin, aMax, pad, seed, tint) {
   })
 }
 function buildBackdrop() {
+  clearTimeout(backTimer) // this one is painted for the size as it is now
+  backTimer = 0
   const W = S.w
   const H = S.h
   const area = (W * H) / (500 * 760)
@@ -435,12 +447,16 @@ function buildBackdrop() {
   const far = starLayer(Math.round(260 * area * SKY.star.n), 0.3, 0.6, 0.2, 0.45, 14, 31, COL.cyan)
   const mid = starLayer(Math.round(80 * area * SKY.star.n), 0.6, 1.05, 0.4, 0.75, 30, 32, COL.lilac)
   // No near layer of large soft glow stars any more (concept 3, 2026-12-18): on a big monitor they read as moons.
-  back = { bg, far, mid, twinkle: OrbitScenery.twinkleStars(W + 60, H + 60, rng) }
+  back = { w: W, h: H, bg, far, mid, twinkle: OrbitScenery.twinkleStars(W + 60, H + 60, rng) }
 }
 
 // ---------------------------------------------------------------- size and projection
 
-// Returns true when the size changed.
+// Orca sets a new width on every animation frame while the panel's edge is dragged, so this runs up to 60 times a second. The backdrop is far
+// too much for that (it is painted in the graphics process that Orca's whole window shares, and the window waited for it), so while the size
+// changes the one there is stretches to fit, and a new one is painted once the size has held for SETTLE_MS. The first one, and one for another
+// pixel ratio, is painted at once. Returns true when the size changed.
+const SETTLE_MS = 600 // longer than a hand rests in the middle of a drag
 function resize() {
   const r = cv.getBoundingClientRect()
   const a = app.getBoundingClientRect()
@@ -450,6 +466,7 @@ function resize() {
   S.ox = r.left - a.left
   S.oy = r.top - a.top
   if (w === S.w && h === S.h && dpr === S.dpr) return false
+  const sharp = back && dpr === S.dpr
   S.w = w
   S.h = h
   S.dpr = dpr
@@ -460,10 +477,17 @@ function resize() {
   relayout()
   fitHeader()
   markMore() // the drawer is as tall as the panel at most
+  clearTimeout(backTimer)
+  if (sharp) backTimer = setTimeout(settle, SETTLE_MS)
+  else settle()
+  kick()
+  return true
+}
+// The size has come to rest: the sprites of the sizes on the way go, and the backdrop is painted for this one.
+function settle() {
   dropSprites()
   buildBackdrop()
   kick()
-  return true
 }
 // A new size clears the canvas, and an observer runs after the frame's animation callbacks and before its paint: a drawing left to the next
 // frame would show an empty sky in this one. So it draws here, past the frame cap.
@@ -1219,11 +1243,11 @@ function render(t) {
   g.globalAlpha = 1
   g.globalCompositeOperation = 'source-over'
   if (back) {
-    g.drawImage(back.bg, -80 + drift(t, 10, 160, 0), -80 + drift(t, 8, 190, 2), back.bg.cw, back.bg.ch)
-    g.drawImage(back.far, -14 + drift(t, 6, 150, 0), -14 + drift(t, 4, 170, 1), back.far.cw, back.far.ch)
-    g.drawImage(back.mid, -30 + drift(t, 14, 150, 1), -30 + drift(t, 9, 170, 0), back.mid.cw, back.mid.ch)
+    g.drawImage(back.bg, -80 + drift(t, 10, 160, 0), -80 + drift(t, 8, 190, 2), W + 160, H + 160)
+    g.drawImage(back.far, -14 + drift(t, 6, 150, 0), -14 + drift(t, 4, 170, 1), W + 28, H + 28)
+    g.drawImage(back.mid, -30 + drift(t, 14, 150, 1), -30 + drift(t, 9, 170, 0), W + 60, H + 60)
     if (S.scenery) {
-      OrbitScenery.twinkle({ g, make: makeCanvas, dpr: S.dpr, stars: back.twinkle, dx: -30 + drift(t, 14, 150, 1), dy: -30 + drift(t, 9, 170, 0), t, still: S.reduced })
+      OrbitScenery.twinkle({ g, make: makeCanvas, dpr: S.dpr, stars: back.twinkle, kx: (W + 60) / (back.w + 60), ky: (H + 60) / (back.h + 60), dx: -30 + drift(t, 14, 150, 1), dy: -30 + drift(t, 9, 170, 0), t, still: S.reduced })
       const m = S.reduced ? null : OrbitScenery.meteorAt(S.clock != null ? S.clock : t, W, H, hash) // a held clock (screenshots) holds it too
       if (m) {
         S.quick = true
