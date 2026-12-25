@@ -237,7 +237,7 @@
     for (const s of o.stars) {
       const sp = starSprite(o, s.size, Skies.now.ink ? Skies.now.star.col : s.col, s.glint)
       g.globalAlpha = o.still ? 0.8 : 0.62 + 0.38 * Math.sin((TAU * o.t) / s.per + s.ph)
-      g.drawImage(sp, s.x + o.dx - sp.cw / 2, s.y + o.dy - sp.ch / 2, sp.cw, sp.ch)
+      g.drawImage(sp, s.x * (o.kx || 1) + o.dx - sp.cw / 2, s.y * (o.ky || 1) + o.dy - sp.ch / 2, sp.cw, sp.ch)
     }
     g.globalAlpha = 1
   }

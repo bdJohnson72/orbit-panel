@@ -9,6 +9,7 @@ import { after, test } from 'node:test'
 
 import { beadsAdapter } from '../src/sources.ts'
 import activate, { deactivate } from '../src/worker.ts'
+import { NOW, realSky } from './helpers/layout-sky.ts'
 import { loadPanel } from './helpers/panel-vm.ts'
 
 after(() => deactivate())
@@ -123,4 +124,56 @@ test('every blurred shape of the backdrop is clipped to its own surroundings, in
     assert.ok(area / shapes < 0.2 * W * H, `${name} at ${W} x ${H}: a blur covers ${Math.round((100 * area) / shapes / (W * H))}% of the panel on average`)
   }
   assert.doesNotMatch(readFileSync(new URL('../panel/orbit.js', import.meta.url), 'utf8'), /\.filter = 'blur/, 'orbit.js blurs through OrbitScenery only')
+})
+
+// ------------------------------------------------------------ dragging the panel's edge: Orca sets a new width on every animation frame
+const sizeTo = (w: number, h = 900) => `$('sky').getBoundingClientRect = $('app').getBoundingClientRect = () => ({ left: 0, top: 0, width: ${w}, height: ${h}, right: ${w}, bottom: ${h} }); __observed.forEach((f) => f())`
+// the panel, with what its ResizeObservers run at hand, and a count of its backdrops and drawings
+const dragged = async (w: number) => {
+  const p = await loadPanel({ w, h: 900, now: NOW, mutate: (n, s) => (n === 'orbit.js' ? `globalThis.__observed = []; ResizeObserver = class { constructor(f) { __observed.push(f) } observe() {} }\n` + s + `\nglobalThis.__n = { back: 0, draw: 0 }; { const b = buildBackdrop, r = render; buildBackdrop = () => (__n.back++, b()); render = (t) => (__n.draw++, r(t)) }` : s) })
+  await p.snap(realSky('default'))
+  p.frame(40)
+  p.run('__n.back = __n.draw = 0')
+  return p
+}
+// what one frame at a held clock draws, sprites by their size
+const picture = (p: Awaited<ReturnType<typeof loadPanel>>) => {
+  p.log.length = 0
+  p.frame(40)
+  return JSON.stringify(p.log, (k, v) => (v && v.getContext ? `canvas ${v.width}x${v.height}` : v))
+}
+
+test('a new size is drawn before it is shown: in the observer, not in a later animation frame', async () => {
+  const p = await dragged(575)
+  for (let i = 1; i <= 5; i++) {
+    p.run(sizeTo(575 + i * 4)) // the harness runs no animation frame of its own
+    assert.equal(p.run('__n.draw'), i, `size ${i}: the canvas was cleared and left empty`)
+  }
+  p.run('__observed.forEach((f) => f())')
+  assert.equal(p.run('__n.draw'), 5, 'the same size again draws nothing')
+})
+
+test('a drag of the edge paints the backdrop once, at rest, and ends in the picture a panel opened at that size draws', async () => {
+  const p = await dragged(575)
+  for (let i = 1; i <= 20; i++) {
+    p.run(sizeTo(575 + i * 9))
+    await p.advance(16)
+  }
+  await p.advance(300)
+  assert.equal(p.run('__n.back'), 0, 'no backdrop while the size changes, nor when the hand rests a moment')
+  await p.advance(700)
+  assert.equal(p.run('__n.back'), 1)
+  assert.deepEqual(JSON.parse(p.run('JSON.stringify([back.w, back.h, back.bg.cw, back.bg.ch])')), [755, 900, 915, 1060])
+  assert.equal(picture(p), picture(await dragged(755)))
+})
+
+test('a sky changed during a drag is painted at once, and the drag owes no other', async () => {
+  const p = await dragged(575)
+  p.run(sizeTo(600))
+  p.run('setScenery(false)')
+  assert.equal(p.run('__n.back'), 1)
+  await p.advance(700)
+  assert.equal(p.run('__n.back'), 1)
+  p.run(`devicePixelRatio = 2; ${sizeTo(640)}`)
+  assert.equal(p.run('__n.back'), 2, 'another pixel ratio is not stretched')
 })
