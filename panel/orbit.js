@@ -3756,9 +3756,9 @@ function applyHold() {
   showCard(b, false)
 }
 
-async function resync() {
+async function resync(full = true) {
   try {
-    apply(await orca.plugin.request('orbit.snapshot', { full: true }))
+    apply(await orca.plugin.request('orbit.snapshot', { full }))
   } catch (e) {
     S.down = "can't reach Orca: " + (e.code || e.message)
     fitHeader()
@@ -3787,9 +3787,10 @@ async function resync() {
     S.motion = (await orca.plugin.request('orbit.motion.get', {})).motion
   } catch (e) {}
   setReduced()
-  await resync()
+  await resync(false) // what the worker has already, so the sky is there at once; every workspace is read again right after
   try {
     holdHover((await orca.plugin.request('orbit.hover.get', {})).hold)
   } catch (e) {}
+  await resync()
   setInterval(resync, RESYNC_MS) // slow full resync through the API, in case an event was missed
 })()
