@@ -119,6 +119,10 @@ export function claudeTasksAdapter(rootsIn?: string[]): TodoAdapter {
 // -C <workspace> for one in the repo, by BEADS_DIR for one that was named: -C overrides BEADS_DIR (bd 1.4.0), so a named store gets no -C
 // and runs beside the store, never in the repo.
 const BEADS_MS = 10_000
+// A run costs about 0.3 s of CPU and 125 MB, so an embedded store that nothing wrote since Orbit's own last run is not listed again. bd writes
+// a few of the store's files even on a read, so the stamp is taken after the run; a change in the moment between the two would be missed,
+// so after BEADS_MAX_MS it runs anyway. A store that lives elsewhere (a server, a redirect) shows no change here and is listed every time.
+const BEADS_MAX_MS = 60_000
 const BD_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin'), join(homedir(), 'go', 'bin')]
 async function findBd(): Promise<string | null> {
   for (const d of [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...BD_DIRS]) {
@@ -134,6 +138,24 @@ const STORE_PARTS = ['embeddeddolt', 'dolt', 'proxieddb', 'redirect', 'http_targ
 const hasStore = async (beads: string): Promise<boolean> => {
   for (const name of STORE_PARTS) if (await stat(join(beads, name)).catch(() => null)) return true
   return false
+}
+/** The name, size and mtime of every file in an embedded store; null when the store is of another kind or cannot be read. */
+async function storeStamp(beads: string): Promise<string | null> {
+  for (const name of STORE_PARTS) if (name !== 'embeddeddolt' && (await stat(join(beads, name)).catch(() => null))) return null
+  const out: string[] = []
+  const walk = async (dir: string): Promise<void> => {
+    for (const n of (await readdir(dir)).sort()) {
+      const s = await stat(join(dir, n))
+      if (s.isDirectory()) await walk(join(dir, n))
+      else out.push(`${join(dir, n)} ${s.size} ${s.mtimeMs}`)
+    }
+  }
+  try {
+    await walk(join(beads, 'embeddeddolt'))
+  } catch {
+    return null
+  }
+  return out.length ? out.join('\n') : null
 }
 type Env = Record<string, string | undefined>
 const fromHome = (p: string, env: Env): string => (/^~(?=$|[\\/])/.test(p) ? join(env.HOME ?? homedir(), p.slice(1)) : p)
@@ -186,7 +208,8 @@ export type BeadsDeps = { exec?: Exec; bin?: string | null; env?: Env; on?: () =
 export function beadsAdapter(deps: BeadsDeps = {}): TodoAdapter {
   const exec = deps.exec ?? execCli
   let bin: Promise<string | null> | null = deps.bin !== undefined ? Promise.resolve(deps.bin) : null
-  const reads = new Map<string, { at: number; issues: Promise<unknown> }>() // by store
+  type Read = { at: number; ran: number; stamp: string | null; issues: Promise<unknown> } // at: last looked at; ran: last listed by bd
+  const reads = new Map<string, Read>() // by store
   const memos = new Map<string, BeadsMemory>() // by session
   return {
     name: 'beads',
@@ -200,17 +223,26 @@ export function beadsAdapter(deps: BeadsDeps = {}): TodoAdapter {
       const key = await real(store.dir)
       let r = reads.get(key)
       if (!r || now - r.at >= BEADS_MS) {
+        const was = r
         const list = ['list', '--json', '--flat', '--all', '--limit', '0', '--readonly']
-        const ran = store.named ? exec(bd, list, undefined, { env: { BEADS_DIR: store.dir }, cwd: dirname(store.dir) }) : exec(bd, ['-C', agent.path, ...list])
-        const run = ran.then((x) => {
+        const mine: Read = { at: now, ran: now, stamp: null, issues: Promise.resolve(null) }
+        mine.issues = (async () => {
+          if (was?.stamp && now - was.ran < BEADS_MAX_MS && (await storeStamp(key)) === was.stamp) {
+            mine.ran = was.ran
+            mine.stamp = was.stamp
+            return was.issues
+          }
+          const x = await (store.named ? exec(bd, list, undefined, { env: { BEADS_DIR: store.dir }, cwd: dirname(store.dir) }) : exec(bd, ['-C', agent.path as string, ...list]))
           if (x.code !== 0) return null
           try {
-            return JSON.parse(x.stdout) as unknown
+            const issues = JSON.parse(x.stdout) as unknown
+            mine.stamp = await storeStamp(key)
+            return issues
           } catch {
             return null
           }
-        })
-        r = { at: now, issues: run }
+        })()
+        r = mine
         reads.set(key, r)
       }
       const issues = await r.issues
