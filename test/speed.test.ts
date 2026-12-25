@@ -95,11 +95,10 @@ test('bd: an embedded store nobody wrote is not listed again; a write, 60 s, or 
   }
 })
 
-test('every blurred shape of the backdrop is clipped to its own surroundings', () => {
+test('every blurred shape of the backdrop is clipped to its own surroundings, in the sidebar and in a wide panel', () => {
   const S = createRequire(import.meta.url)('../panel/scenery.js')
   const rng = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-  const [W, H] = [1470, 2140]
-  for (const [name, paint] of [['deepSky', (x: any) => S.deepSky(x, W / 2, H / 2, rng)], ['daySky', (x: any) => S.daySky(x, W / 2, H / 2, rng, true)]] as const) {
+  for (const [W, H] of [[1470, 2140], [3520, 2320]]) for (const [name, paint] of [['deepSky', (x: any) => S.deepSky(x, W / 2, H / 2, rng)], ['daySky', (x: any) => S.daySky(x, W / 2, H / 2, rng, true)]] as const) {
     let st = { filter: 'none', clip: W * H, m: [2, 0, 0, 2, 0, 0] }
     const stack: Array<typeof st> = []
     let box = 0
@@ -121,7 +120,7 @@ test('every blurred shape of the backdrop is clipped to its own surroundings', (
     paint(new Proxy({}, { get: (_t, k: string) => (k === 'filter' ? st.filter : k === 'lineWidth' ? width : (own[k] ?? (() => {}))), set: (_t, k: string, v) => (k === 'filter' ? (st.filter = v) : k === 'lineWidth' && (width = v), true) }))
     assert.ok(shapes > 80, `${name} drew ${shapes} blurred shapes`)
     // whole-panel layers, one a shape, were 100%
-    assert.ok(area / shapes < 0.2 * W * H, `${name}: a blur covers ${Math.round((100 * area) / shapes / (W * H))}% of the panel on average`)
+    assert.ok(area / shapes < 0.2 * W * H, `${name} at ${W} x ${H}: a blur covers ${Math.round((100 * area) / shapes / (W * H))}% of the panel on average`)
   }
   assert.doesNotMatch(readFileSync(new URL('../panel/orbit.js', import.meta.url), 'utf8'), /\.filter = 'blur/, 'orbit.js blurs through OrbitScenery only')
 })
