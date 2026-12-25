@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **Opening Orbit no longer freezes Orca.** The night sky's faint haze and galaxy were painted with about 540 separate blurs, each as large as the whole panel, every time the panel opened or changed size. That work runs in the graphics process Orca's whole window shares, so all of it could stop for seconds, and for longer while you dragged the sidebar's edge. Each blur now covers only its own patch of sky. The sky looks the same.
+- **The sky is there as soon as the panel opens.** It draws what Orbit already knows and then reads every workspace again, where before it waited for that read.
+- **A busy Orca no longer falls behind on Orbit's reads.** While one read of your workspaces runs, at most one more waits, however many agents change state.
+- **Less work in the background.** Orbit runs `bd` again only when the Beads store changed, or after a minute, not every 10 seconds. A store on a server is read as before.
+
+Access is unchanged from 1.6.1.
+
 ## 1.6.1 (2026-12-23)
 
 Fixed:
