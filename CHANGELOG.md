@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **The sky no longer flickers while you drag the panel's edge.** Each new width cleared the picture and drew it again a frame or more later, so most of the frames you saw had an empty sky. Now a new width is drawn in the same frame.
+
+Access is unchanged from 1.6.2.
+
 ## 1.6.2 (2026-12-25)
 
 Fixed:

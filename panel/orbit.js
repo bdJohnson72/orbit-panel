@@ -440,6 +440,7 @@ function buildBackdrop() {
 
 // ---------------------------------------------------------------- size and projection
 
+// Returns true when the size changed.
 function resize() {
   const r = cv.getBoundingClientRect()
   const a = app.getBoundingClientRect()
@@ -448,7 +449,7 @@ function resize() {
   const h = Math.max(80, Math.round(r.height))
   S.ox = r.left - a.left
   S.oy = r.top - a.top
-  if (w === S.w && h === S.h && dpr === S.dpr) return
+  if (w === S.w && h === S.h && dpr === S.dpr) return false
   S.w = w
   S.h = h
   S.dpr = dpr
@@ -462,6 +463,17 @@ function resize() {
   dropSprites()
   buildBackdrop()
   kick()
+  return true
+}
+// A new size clears the canvas, and an observer runs after the frame's animation callbacks and before its paint: a drawing left to the next
+// frame would show an empty sky in this one. So it draws here, past the frame cap.
+function onResize() {
+  if (!resize()) return
+  if (S.raf) cancelAnimationFrame(S.raf)
+  S.raf = 0
+  S.due = 0
+  S.lastDraw = 0
+  frame(performance.now())
 }
 // every sprite drawn once and copied: gone when the pixel ratio, the size or the sky's colours change
 function dropSprites() {
@@ -1102,7 +1114,7 @@ function frame(ts) {
     S.raf = requestAnimationFrame(frame)
     return
   }
-  const dt = S.last ? Math.min(0.1, (ts - S.last) / 1000) : 0
+  const dt = S.last ? Math.max(0, Math.min(0.1, (ts - S.last) / 1000)) : 0
   S.last = ts
   S.lastDraw = ts
   S.ranAt = performance.now() // a frame that draws (one held back by the frame cap does not count for kick's wake timer)
@@ -2265,7 +2277,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && S.settingsOpen) return toggleSettings(false)
   if (e.key === 'Escape') return S.pinnedId ? unpin() : S.zoomId && zoom(null)
 })
-new ResizeObserver(resize).observe(cv)
+new ResizeObserver(onResize).observe(cv)
 
 // Real frame time of the running panel, once every 30 s, into the plugin log (orca plugin logs local.orbit-panel).
 setInterval(() => {
